@@ -103,11 +103,13 @@ The app checks for new requests every 30 seconds while the Admin page is open an
 
 ### Messaging admins about new requests (optional)
 
-The _Requests_ section can list everyone in the bot's request channel and let the admin tick who gets a Discord DM whenever a new request comes in. A server without these two endpoints just doesn't show that panel (`404`).
+The _Requests_ section can list everyone in the bot's request channel and let the admin tick who gets a Discord DM whenever a new request comes in. The bot does the Discord side: it sends the server who can see the channel, and when it finds a new pending request it reads who's ticked and sends the DMs (see [the Valo bot](discord-bot.md#5-how-it-works)). The server only keeps both lists. A server without these endpoints just doesn't show the panel (`404`).
+
+For the app:
 
 | Request                              | Body                                       | Answer                                                    |
 | ------------------------------------ | ------------------------------------------ | --------------------------------------------------------- |
-| `GET /api/admin/requests/notify`     |                                            | the channel, the people who can see it, and who's ticked (below). Any other error answers `{"message": "…"}`, which the app shows in the panel: for example `503` until the server knows the bot's token and channel, or `502` when Discord refuses |
+| `GET /api/admin/requests/notify`     |                                            | the channel, the people who can see it, who's ticked and when the bot last sent the list (below). Otherwise `{"message": "…"}`, which the app shows in the panel: `503` before the bot ever sent a list, `502` with the bot's reason when Discord wouldn't list members |
 | `PUT /api/admin/requests/notify`     | `{"users": ["123456789012345678", …]}`     | `200` with `{"selected": [...]}`; the full new list       |
 
 ```json
@@ -116,13 +118,19 @@ The _Requests_ section can list everyone in the bot's request channel and let th
   "members": [
     { "id": "123456789012345678", "name": "Ida", "username": "ida", "avatar": "https://cdn.discordapp.com/avatars/…png?size=64" }
   ],
-  "selected": ["123456789012345678"]
+  "selected": ["123456789012345678"],
+  "updated": 1795990468
 }
 ```
 
-`members` leaves out bots and anyone who can't see the channel. `name` is their nickname in that Discord server, or else their display name. `avatar` may be `null`. Ids are strings.
+For the bot (bot secret):
 
-When a new `pending` request comes in (from the bot or the app), the server sends each ticked person a DM. Requests already open, and ones that arrive as `available`, send none. The Laravel server does this itself with the bot's token (`DISCORD_BOT_TOKEN`) and the channel's id (`DISCORD_REQUEST_CHANNEL_ID`) in its `.env`. Discord only lists a server's members to a bot whose **Server Members Intent** is on (Developer Portal → your app → **Bot** → _Privileged Gateway Intents_). That's free and needs no review below 100 Discord servers.
+| Request                              | Body                                       | Answer                                                    |
+| ------------------------------------ | ------------------------------------------ | --------------------------------------------------------- |
+| `PUT /api/requests/notify/members`   | `{"channel": {…}, "members": [...]}` as above, or `{"error": "…"}` | `200`. Sent every 10 minutes and after the channel changes |
+| `GET /api/requests/notify`           |                                            | `{"users": ["123456789012345678", …]}`: who to DM          |
+
+`members` leaves out bots and anyone who can't see the channel. `name` is their nickname in that Discord server, or else their display name. `avatar` may be `null`. Ids are strings. Listing members needs the bot's **Server Members Intent** ([how to turn it on](discord-bot.md#8-make-the-bot-invitable-by-others-bot-owner)).
 
 ## 2. Create the Discord bot
 
