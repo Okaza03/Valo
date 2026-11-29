@@ -456,6 +456,7 @@ impl State {
         }
         match self.section {
             Section::Dashboard => self.dashboard.work(client, &mut asks),
+            Section::Requests => self.requests.work(client, &mut asks.login),
             Section::Moving => self.moving.work(client, &mut asks.login),
             Section::Images => self.images.work(client, &mut asks.login),
             Section::Upload => self.upload.work(client, &mut asks.login),

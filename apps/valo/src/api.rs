@@ -1497,6 +1497,36 @@ pub struct MediaRequest {
     pub notified: Option<bool>,
 }
 
+/// Who the bot can message about new requests
+/// (`GET /api/admin/requests/notify`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct RequestNotify {
+    pub channel: NotifyChannel,
+    /// Everyone (not bots) who can see the bot's request channel.
+    pub members: Vec<DiscordMember>,
+    /// Discord ids of those who get a DM for each new request.
+    pub selected: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct NotifyChannel {
+    pub name: String,
+    /// The Discord server's name.
+    pub guild: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct DiscordMember {
+    pub id: String,
+    /// Their nickname there, or display name.
+    pub name: String,
+    pub username: String,
+    pub avatar: Option<String>,
+}
+
 /// A Stremio addon the admin turned on (`GET /api/addons`): catalogs,
 /// metadata and/or subtitles. Never streams.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -2542,6 +2572,19 @@ impl Client {
         self.admin("DELETE", &format!("requests/{}", encode_segment(id)))
             .call()
             .map_err(admin_err)?;
+        Ok(())
+    }
+
+    /// Who in the bot's request channel gets a DM about new requests.
+    pub fn admin_request_notify(&self) -> Result<RequestNotify> {
+        self.admin_json("requests/notify")
+    }
+
+    /// Choose who gets a DM about new requests (Discord ids).
+    pub fn admin_set_request_notify(&self, users: &[String]) -> Result<()> {
+        self.admin("PUT", "requests/notify")
+            .send_json(serde_json::json!({ "users": users }))
+            .map_err(admin_missing)?;
         Ok(())
     }
 
