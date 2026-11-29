@@ -197,7 +197,7 @@ fn title_row<'a>(i: &Item, on: bool, busy: bool) -> Element<'a, LMsg> {
     container(r).padding([4, 0]).into()
 }
 
-fn check_style(_: &iced::Theme, s: checkbox::Status) -> checkbox::Style {
+pub(super) fn check_style(_: &iced::Theme, s: checkbox::Status) -> checkbox::Style {
     let hot = matches!(s, checkbox::Status::Hovered { .. });
     checkbox::Style {
         background: Background::Color(c(if hot { SURFACE_HI() } else { SURFACE() })),

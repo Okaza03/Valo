@@ -101,6 +101,29 @@ Admins only, under the [usual rules](admin.md#rules-for-every-request).
 
 The app checks for new requests every 30 seconds while the Admin page is open and shows how many are pending in the sidebar.
 
+### Messaging admins about new requests (optional)
+
+The _Requests_ section can list everyone in the bot's request channel and let the admin tick who gets a Discord DM whenever a new request comes in. A server without these two endpoints just doesn't show that panel (`404`).
+
+| Request                              | Body                                       | Answer                                                    |
+| ------------------------------------ | ------------------------------------------ | --------------------------------------------------------- |
+| `GET /api/admin/requests/notify`     |                                            | the channel, the people who can see it, and who's ticked (below). Any other error answers `{"message": "…"}`, which the app shows in the panel: for example `503` until the server knows the bot's token and channel, or `502` when Discord refuses |
+| `PUT /api/admin/requests/notify`     | `{"users": ["123456789012345678", …]}`     | `200` with `{"selected": [...]}`; the full new list       |
+
+```json
+{
+  "channel": { "id": "500", "name": "requests", "guild": "Homelab" },
+  "members": [
+    { "id": "123456789012345678", "name": "Ida", "username": "ida", "avatar": "https://cdn.discordapp.com/avatars/…png?size=64" }
+  ],
+  "selected": ["123456789012345678"]
+}
+```
+
+`members` leaves out bots and anyone who can't see the channel. `name` is their nickname in that Discord server, or else their display name. `avatar` may be `null`. Ids are strings.
+
+When a new `pending` request comes in (from the bot or the app), the server sends each ticked person a DM. Requests already open, and ones that arrive as `available`, send none. The Laravel server does this itself with the bot's token (`DISCORD_BOT_TOKEN`) and the channel's id (`DISCORD_REQUEST_CHANNEL_ID`) in its `.env`. Discord only lists a server's members to a bot whose **Server Members Intent** is on (Developer Portal → your app → **Bot** → _Privileged Gateway Intents_). That's free and needs no review below 100 Discord servers.
+
 ## 2. Create the Discord bot
 
 1. Open the [Discord Developer Portal](https://discord.com/developers/applications) and sign in.
