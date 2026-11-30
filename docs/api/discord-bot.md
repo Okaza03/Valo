@@ -73,7 +73,8 @@ When all three lines in `/setup` are ticked, members can use `/film` and `/serie
 secret out of chat. Only people with **Manage Server** can change the settings.
 
 To have the bot message admins about new requests, open the Valo app's **Admin › Requests** and tick
-people under _Message on new requests_. It lists everyone who can see the request channel. This needs the
+people under _Message on new requests_. It lists everyone in the Discord server, with a search bar. When
+several Discord servers point at the same Valo server, each gets its own tab and its own picks. This needs the
 bot owner to turn on the Server Members Intent ([section 8](#8-make-the-bot-invitable-by-others-bot-owner));
 until then, the panel says so.
 
@@ -105,8 +106,8 @@ Compare the secret in constant time (`hash_equals`, `hmac.compare_digest`):
 | `PATCH /api/requests/{id}`               | after answering a requester: `{"notified": true\|false, "message_id": null}`; after posting a new card for a reopened request: `{"message_id": "…", "notified": null}`. Don't change `updated` for these |
 | `DELETE /api/requests/{id}`              | `/clear` |
 | `POST /api/log`                          | optional: `{level, message}` lines for the Valo admin log (cards deleted, DMs that failed) |
-| `GET /api/requests/notify`               | optional: when there's a new pending request. Answer `{"users": ["<discord id>", …]}`, the people the admin picked |
-| `PUT /api/requests/notify/members`       | optional: every 10 minutes. Body `{"channel": {id, name, guild}, "members": [{id, name, username, avatar}]}`, or `{"error": "…"}` when Discord won't list members. Keep it for the app's Admin › Requests panel |
+| `GET /api/requests/notify?guild=<id>`    | optional: when there's a new pending request. Answer `{"users": ["<discord id>", …]}`, the people the admin picked in that Discord server |
+| `PUT /api/requests/notify/members`       | optional: every 10 minutes. Body `{"guild": {id, name}, "channel": {id, name}, "members": [{id, name, username, avatar}]}`, or `{"guild": {…}, "error": "…"}` when Discord won't list members. Keep each Discord server apart. Keep it for the app's Admin › Requests panel |
 
 Statuses are `pending | approved | available | denied`. When an admin sets a final status (`available`
 or `denied`), set `notified = null` so the bot picks it up on its next poll. A server without the two
@@ -154,15 +155,16 @@ bot: GET /api/requests?updated_after=…   (every 30 s)
   cards per poll, and a `404` means the request is gone.
 
 **New-request DMs.** When a poll turns up a new pending request (from Discord or the Valo app), the bot
-reads who the admin picked (`GET /api/requests/notify`). Each of them gets a DM with the title, year,
+reads who the admin picked for that Discord server (`GET /api/requests/notify?guild=<id>`). Each of them gets a DM with the title, year,
 poster, who asked and where, and a link to Valo. Each request is announced once. Requests made before the
 bot started announcing for that server never are, so turning the feature on doesn't send the backlog. A DM
 that fails is written to the admin log.
 
-To offer the list of people, the bot sends the Valo server everyone (not bots) who can see the request
-channel, every 10 minutes and right after `/settings channel`. The list honours roles, channel overrides and
-admin rights. Discord only gives a bot a server's member list when the Server Members Intent is on. When it's
-off, the bot sends that reason instead, and the app shows it.
+To offer the list of people, the bot sends the Valo server everyone (not bots) in the Discord server, every
+10 minutes and right after `/settings channel`. It says which Discord server the list is for, so several
+Discord servers can share one Valo server: each keeps its own list and picks, and gets its own tab in the app.
+Discord only gives a bot a server's member list when the Server Members Intent is on. When it's off, the bot
+sends that reason instead, and the app shows it on that server's tab.
 
 **The bot owner's own server** (the one in `GUILD_ID`, whose media folders the bot can see) gets more:
 
@@ -275,6 +277,6 @@ such as Server Members has to be approved by Discord as part of that.
 | "I can no longer see the request channel"       | Give the bot View Channel, Send Messages and Embed Links on that channel, then `/settings channel` again |
 | Member didn't get a DM                          | They have DMs from server members closed; the request is still updated (`notified: false`) |
 | Request cards not deleted                       | Check the bot can still see the channel; failures are in the Valo admin log |
-| Admin › Requests: "hasn't sent who is in the request channel yet" | The bot is older than this feature, or hasn't polled yet: it sends the list within 10 minutes of starting |
+| Admin › Requests: "hasn't sent who is in its Discord server yet" | The bot is older than this feature, or hasn't polled yet: it sends the list within 10 minutes of starting |
 | Admin › Requests: "Turn on Server Members Intent" | Section 8, step 4. The list arrives within 10 minutes, or right after `/settings channel` |
 | Nobody gets new-request DMs                     | Tick people in Admin › Requests. Only requests made after the bot started announcing are sent |

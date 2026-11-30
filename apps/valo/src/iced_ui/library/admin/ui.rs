@@ -99,6 +99,19 @@ pub fn section_title<'a, M: 'a>(kicker: &str, title: &str, n: usize) -> Element<
 pub fn segmented<'a, M: Clone + 'a>(
     items: Vec<(String, Option<usize>, bool, M)>,
 ) -> Element<'a, M> {
+    segmented_pill(segmented_row(items).into())
+}
+
+/// [`segmented`] that breaks onto more lines when it doesn't fit.
+pub fn segmented_wrap<'a, M: Clone + 'a>(
+    items: Vec<(String, Option<usize>, bool, M)>,
+) -> Element<'a, M> {
+    segmented_pill(segmented_row(items).wrap().vertical_spacing(2).into())
+}
+
+fn segmented_row<'a, M: Clone + 'a>(
+    items: Vec<(String, Option<usize>, bool, M)>,
+) -> iced::widget::Row<'a, M> {
     let mut r = row![].spacing(2);
     for (label, count, sel, msg) in items {
         let mut content = row![text(label).size(13.5)].align_y(Vertical::Center);
@@ -135,6 +148,10 @@ pub fn segmented<'a, M: Clone + 'a>(
             });
         r = r.push(if sel { b } else { b.on_press(msg) });
     }
+    r
+}
+
+fn segmented_pill<'a, M: 'a>(r: Element<'a, M>) -> Element<'a, M> {
     container(r)
         .padding(3)
         .style(|_| container::Style {
