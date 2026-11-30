@@ -103,34 +103,45 @@ The app checks for new requests every 30 seconds while the Admin page is open an
 
 ### Messaging admins about new requests (optional)
 
-The _Requests_ section can list everyone in the bot's request channel and let the admin tick who gets a Discord DM whenever a new request comes in. The bot does the Discord side: it sends the server who can see the channel, and when it finds a new pending request it reads who's ticked and sends the DMs (see [the Valo bot](discord-bot.md#5-how-it-works)). The server only keeps both lists. A server without these endpoints just doesn't show the panel (`404`).
+The _Requests_ section can list everyone in the bot's Discord server and let the admin tick who gets a Discord DM whenever a new request comes in. The bot does the Discord side: it sends the server who is in its Discord server, and when it finds a new pending request it reads who's ticked there and sends the DMs (see [the Valo bot](discord-bot.md#5-how-it-works)). The server only keeps both lists. A server without these endpoints just doesn't show the panel (`404`).
+
+More than one Discord server can point its bot at the same Valo server. Each has its own list and its own picks, and the app shows a tab for each. A Discord server the bot hasn't reported for a day (the bot was removed, or pointed elsewhere) drops out.
 
 For the app:
 
 | Request                              | Body                                       | Answer                                                    |
 | ------------------------------------ | ------------------------------------------ | --------------------------------------------------------- |
-| `GET /api/admin/requests/notify`     |                                            | the channel, the people who can see it, who's ticked and when the bot last sent the list (below). Otherwise `{"message": "…"}`, which the app shows in the panel: `503` before the bot ever sent a list, `502` with the bot's reason when Discord wouldn't list members |
-| `PUT /api/admin/requests/notify`     | `{"users": ["123456789012345678", …]}`     | `200` with `{"selected": [...]}`; the full new list       |
+| `GET /api/admin/requests/notify`     |                                            | `{"guilds": [...]}` (below), sorted by name. `503` with `{"message": "…"}` before any bot sent a list |
+| `PUT /api/admin/requests/notify`     | `{"guild": "<server id>", "users": ["123456789012345678", …]}` | `200` with `{"selected": [...]}`; that server's full new list. `404` for a server that isn't listed |
 
 ```json
 {
-  "channel": { "id": "500", "name": "requests", "guild": "Homelab" },
-  "members": [
-    { "id": "123456789012345678", "name": "Ida", "username": "ida", "avatar": "https://cdn.discordapp.com/avatars/…png?size=64" }
-  ],
-  "selected": ["123456789012345678"],
-  "updated": 1795990468
+  "guilds": [
+    {
+      "id": "900000000000000000",
+      "name": "Homelab",
+      "channel": { "id": "500", "name": "requests" },
+      "members": [
+        { "id": "123456789012345678", "name": "Ida", "username": "ida", "avatar": "https://cdn.discordapp.com/avatars/…png?size=64" }
+      ],
+      "error": null,
+      "selected": ["123456789012345678"],
+      "updated": 1795990468
+    }
+  ]
 }
 ```
+
+`error` is the bot's reason when Discord wouldn't list that server's members (`members` is then empty); the app shows it on that tab.
 
 For the bot (bot secret):
 
 | Request                              | Body                                       | Answer                                                    |
 | ------------------------------------ | ------------------------------------------ | --------------------------------------------------------- |
-| `PUT /api/requests/notify/members`   | `{"channel": {…}, "members": [...]}` as above, or `{"error": "…"}` | `200`. Sent every 10 minutes and after the channel changes |
-| `GET /api/requests/notify`           |                                            | `{"users": ["123456789012345678", …]}`: who to DM          |
+| `PUT /api/requests/notify/members`   | `{"guild": {"id", "name"}, "channel": {"id", "name"} or null, "members": [...]}`, or `{"guild": {…}, "error": "…"}` | `200`. Sent every 10 minutes and after the channel changes |
+| `GET /api/requests/notify?guild=<id>` |                                           | `{"users": ["123456789012345678", …]}`: who to DM for that server. Without `guild`: everyone picked anywhere |
 
-`members` leaves out bots and anyone who can't see the channel. `name` is their nickname in that Discord server, or else their display name. `avatar` may be `null`. Ids are strings. Listing members needs the bot's **Server Members Intent** ([how to turn it on](discord-bot.md#8-make-the-bot-invitable-by-others-bot-owner)).
+`members` is everyone in that Discord server except bots. `name` is their nickname there, or else their display name. `avatar` may be `null`. Ids are strings. Listing members needs the bot's **Server Members Intent** ([how to turn it on](discord-bot.md#8-make-the-bot-invitable-by-others-bot-owner)).
 
 ## 2. Create the Discord bot
 

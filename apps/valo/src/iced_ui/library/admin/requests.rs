@@ -1,7 +1,7 @@
 //! Admin › Requests: titles people asked for, usually through a Discord
 //! bot. Answering here changes the request's status; the server (or its
 //! bot) tells the requester. The admin can also pick people in the bot's
-//! request channel who get a DM whenever a new request comes in.
+//! Discord server(s) who get a DM whenever a new request comes in.
 use iced::alignment::Vertical;
 use iced::widget::{checkbox, column, container, row, space, text, text_input, Column};
 use iced::{Element, Padding};
@@ -15,7 +15,7 @@ use super::ui::{caps, panel};
 use super::{
     danger_button, more_menu, not_set_up, row_frame, Cx, Done, JobFn, Msg as AMsg, Section,
 };
-use crate::api::{Client, DiscordMember, Library, MediaRequest, RequestNotify};
+use crate::api::{Client, DiscordMember, Library, MediaRequest, NotifyGuild, RequestNotify};
 use crate::iced_ui::icon::Icon;
 use crate::iced_ui::style::{self, c, BOLD};
 use crate::iced_ui::widgets::Kind as Btn;
@@ -61,12 +61,12 @@ pub enum Msg {
     Delete(String),
     /// Find people in the "message on new requests" list.
     NotifySearch(String),
-    /// Tick or untick someone (Discord id) for a DM about new requests.
-    Notify(String, bool),
+    /// Show this Discord server's people (its id).
+    NotifyGuild(String),
+    /// In a Discord server (its id), tick or untick someone (Discord id) for
+    /// a DM about new requests.
+    Notify(String, String, bool),
 }
-
-/// How many people to list before the search box shows up.
-const SEARCH_FROM: usize = 8;
 
 #[derive(Default)]
 pub struct State {
@@ -78,6 +78,8 @@ pub struct State {
     /// Who the bot can message about new requests, and who it does.
     notify: Remote<RequestNotify>,
     notify_search: String,
+    /// The Discord server whose people are shown; none: the first.
+    notify_guild: Option<String>,
 }
 
 impl State {
@@ -144,8 +146,15 @@ impl State {
             }
             Msg::ConfirmDelete(d) => self.confirm_delete = d,
             Msg::NotifySearch(q) => self.notify_search = q,
-            Msg::Notify(id, on) => {
-                let n = self.notify.data.as_mut()?;
+            Msg::NotifyGuild(g) => self.notify_guild = Some(g),
+            Msg::Notify(guild, id, on) => {
+                let n = self
+                    .notify
+                    .data
+                    .as_mut()?
+                    .guilds
+                    .iter_mut()
+                    .find(|g| g.id == guild)?;
                 let name = n.members.iter().find(|m| m.id == id)?.name.clone();
                 // show it at once; the reload after the change confirms it
                 n.selected.retain(|s| *s != id);
@@ -154,7 +163,7 @@ impl State {
                 }
                 let ids = n.selected.clone();
                 return Some(Box::new(move |c: &Client| {
-                    c.admin_set_request_notify(&ids)?;
+                    c.admin_set_request_notify(&guild, &ids)?;
                     Ok(Done::msg(if on {
                         format!("{name} will get a DM about new requests.")
                     } else {
@@ -278,8 +287,9 @@ impl State {
             .into()
     }
 
-    /// "Message on new requests": everyone who can see the bot's request
-    /// channel, ticked if the bot DMs them about each new request.
+    /// "Message on new requests": everyone in each Discord server whose bot
+    /// points here (a tab each), ticked if the bot DMs them about each new
+    /// request there.
     fn notify_view<'a>(&'a self, cx: &Cx<'a>) -> Element<'a, LMsg> {
         let mut col: Column<'a, LMsg> = column![
             caps("Message on new requests", c(TEAL())),
@@ -302,40 +312,84 @@ impl State {
             }
             return col.into();
         };
-        if !n.channel.name.is_empty() {
-            let place = if n.channel.guild.is_empty() {
-                format!("#{}", n.channel.name)
+        if n.guilds.is_empty() {
+            return col.into();
+        }
+        let name_of = |i: usize, g: &NotifyGuild| {
+            if g.name.is_empty() {
+                format!("Server {}", i + 1)
             } else {
-                format!("#{}  ·  {}", n.channel.name, n.channel.guild)
-            };
+                g.name.clone()
+            }
+        };
+        let open = self
+            .notify_guild
+            .as_ref()
+            .and_then(|id| n.guilds.iter().position(|g| g.id == *id))
+            .unwrap_or(0);
+        let g = &n.guilds[open];
+        // more than one Discord server points here: a tab each, with how
+        // many are ticked there
+        if n.guilds.len() > 1 {
+            let tabs = ui::segmented_wrap(
+                n.guilds
+                    .iter()
+                    .enumerate()
+                    .map(|(i, x)| {
+                        (
+                            name_of(i, x),
+                            Some(x.selected.len()),
+                            i == open,
+                            LMsg::Admin(AMsg::Requests(Msg::NotifyGuild(x.id.clone()))),
+                        )
+                    })
+                    .collect(),
+            );
+            col = col.push(tabs).push(gap(10.0));
+        }
+        let mut place = Vec::new();
+        if n.guilds.len() == 1 {
+            place.push(name_of(0, g));
+        }
+        if let Some(ch) = g.channel.as_ref().filter(|ch| !ch.name.is_empty()) {
+            place.push(format!("requests in #{}", ch.name));
+        }
+        if !place.is_empty() {
             col = col
-                .push(mono(&place, 10.0).color(style::MUTED()))
+                .push(mono(&place.join("  ·  "), 10.0).color(style::MUTED()))
                 .push(gap(8.0));
         }
-        if n.members.is_empty() {
-            return col
-                .push(
-                    text("Nobody but bots can see the request channel.")
+        if let Some(e) = &g.error {
+            col = col
+                .push(text(e.clone()).size(14.5).color(style::ERROR()))
+                .push(gap(8.0));
+        }
+        if g.members.is_empty() {
+            if g.error.is_none() {
+                col = col.push(
+                    text("Nobody but bots is in this Discord server.")
                         .size(14.5)
                         .color(style::MUTED()),
-                )
-                .into();
+                );
+            }
+            return col.into();
         }
-        if n.members.len() > SEARCH_FROM {
-            col = col
-                .push(
-                    text_input("Search people", &self.notify_search)
-                        .on_input(|s| LMsg::Admin(AMsg::Requests(Msg::NotifySearch(s))))
-                        .size(15)
-                        .padding([9, 10])
-                        .style(super::super::profile::field_style),
+        col = col
+            .push(
+                text_input(
+                    &format!("Search {} people", g.members.len()),
+                    &self.notify_search,
                 )
-                .push(gap(6.0));
-        }
+                .on_input(|s| LMsg::Admin(AMsg::Requests(Msg::NotifySearch(s))))
+                .size(15)
+                .padding([9, 10])
+                .style(super::super::profile::field_style),
+            )
+            .push(gap(6.0));
         let q = self.notify_search.trim().to_lowercase();
-        let on = |m: &DiscordMember| n.selected.contains(&m.id);
+        let on = |m: &DiscordMember| g.selected.contains(&m.id);
         // the ticked ones first, then everyone else by name
-        let mut shown: Vec<&DiscordMember> = n
+        let mut shown: Vec<&DiscordMember> = g
             .members
             .iter()
             .filter(|m| {
@@ -349,17 +403,26 @@ impl State {
             col = col.push(mono("Nobody by that name", 10.0).color(style::MUTED()));
         }
         for m in shown {
-            col = col.push(self.member_row(m, on(m), cx));
+            col = col.push(self.member_row(&g.id, m, on(m), cx));
         }
         col.into()
     }
 
     /// One person: a box, their picture, and their names.
-    fn member_row<'a>(&'a self, m: &DiscordMember, on: bool, cx: &Cx<'a>) -> Element<'a, LMsg> {
+    fn member_row<'a>(
+        &'a self,
+        guild: &str,
+        m: &DiscordMember,
+        on: bool,
+        cx: &Cx<'a>,
+    ) -> Element<'a, LMsg> {
         let id = m.id.clone();
+        let guild = guild.to_owned();
         let mut b = checkbox(on).size(16).style(super::moving::check_style);
         if !cx.busy {
-            b = b.on_toggle(move |v| LMsg::Admin(AMsg::Requests(Msg::Notify(id.clone(), v))));
+            b = b.on_toggle(move |v| {
+                LMsg::Admin(AMsg::Requests(Msg::Notify(guild.clone(), id.clone(), v)))
+            });
         }
         let mut names = column![text(m.name.clone()).size(14.5)];
         if m.username != m.name {

@@ -1498,14 +1498,27 @@ pub struct MediaRequest {
 }
 
 /// Who the bot can message about new requests
-/// (`GET /api/admin/requests/notify`).
+/// (`GET /api/admin/requests/notify`): one entry for each Discord server
+/// whose bot points at this Valo server.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct RequestNotify {
-    pub channel: NotifyChannel,
-    /// Everyone (not bots) who can see the bot's request channel.
+    pub guilds: Vec<NotifyGuild>,
+}
+
+/// A Discord server that uses the bot, and who in it gets a DM.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct NotifyGuild {
+    pub id: String,
+    pub name: String,
+    /// Where the bot posts requests there.
+    pub channel: Option<NotifyChannel>,
+    /// Everyone (not bots) in that Discord server.
     pub members: Vec<DiscordMember>,
-    /// Discord ids of those who get a DM for each new request.
+    /// Why the bot couldn't list them (Server Members Intent off, …).
+    pub error: Option<String>,
+    /// Discord ids of those who get a DM for each new request there.
     pub selected: Vec<String>,
 }
 
@@ -1513,8 +1526,6 @@ pub struct RequestNotify {
 #[serde(default)]
 pub struct NotifyChannel {
     pub name: String,
-    /// The Discord server's name.
-    pub guild: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -2575,15 +2586,15 @@ impl Client {
         Ok(())
     }
 
-    /// Who in the bot's request channel gets a DM about new requests.
+    /// Who in each of the bot's Discord servers gets a DM about new requests.
     pub fn admin_request_notify(&self) -> Result<RequestNotify> {
         self.admin_json("requests/notify")
     }
 
-    /// Choose who gets a DM about new requests (Discord ids).
-    pub fn admin_set_request_notify(&self, users: &[String]) -> Result<()> {
+    /// Choose who in a Discord server gets a DM about new requests (Discord ids).
+    pub fn admin_set_request_notify(&self, guild: &str, users: &[String]) -> Result<()> {
         self.admin("PUT", "requests/notify")
-            .send_json(serde_json::json!({ "users": users }))
+            .send_json(serde_json::json!({ "guild": guild, "users": users }))
             .map_err(admin_missing)?;
         Ok(())
     }
