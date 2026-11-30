@@ -1,5 +1,18 @@
 # valo
 
+## 0.13.0
+
+### Minor Changes
+
+- 555c04e: Admin › Requests: "Message on new requests" lists everyone in the Discord server, with a search bar. Tick who gets a DM from the bot whenever someone asks for a title. When several Discord servers' bots point at the same Valo server, each gets a tab with its own picks.
+
+### Patch Changes
+
+- 1b27527: Casting from the phone no longer lets the sound drift further and further out of step with the picture on films whose soundtrack has gaps in it.
+- 4a190ba: Resuming a film while casting from the phone no longer plays the first few seconds without sound.
+- 76c5416: Admin › Requests: people without a Discord picture (or whose picture is still loading or failed) show the first letter of their username.
+- d704c22: The profile page no longer lists shows you only opened for a few seconds under Most watched shows or Recently watched.
+
 ## 0.12.0
 
 ### Minor Changes
