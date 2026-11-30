@@ -431,9 +431,15 @@ impl State {
         container(
             row![
                 b,
-                match m.avatar.as_deref() {
+                // their Discord picture once it's here; until then, or
+                // without one, the first letter of their username
+                match m.avatar.as_deref().filter(|u| {
+                    cx.images
+                        .get(u, crate::iced_ui::images::Variant::for_size(26.0, 26.0))
+                        .is_some()
+                }) {
                     Some(url) => cards::art(cx.images, Some(url), &m.name, 26.0, 26.0, 13.0),
-                    None => avatar(&m.name, 13.0),
+                    None => avatar(&m.username, 13.0),
                 },
                 names,
             ]
