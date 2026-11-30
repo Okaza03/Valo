@@ -105,7 +105,7 @@ The app checks for new requests every 30 seconds while the Admin page is open an
 
 The _Requests_ section can list everyone in the bot's Discord server and let the admin tick who gets a Discord DM whenever a new request comes in. The bot does the Discord side: it sends the server who is in its Discord server, and when it finds a new pending request it reads who's ticked there and sends the DMs (see [the Valo bot](discord-bot.md#5-how-it-works)). The server only keeps both lists. A server without these endpoints just doesn't show the panel (`404`).
 
-More than one Discord server can point its bot at the same Valo server. Each has its own list and its own picks, and the app shows a tab for each. A Discord server the bot hasn't reported for a day (the bot was removed, or pointed elsewhere) drops out.
+More than one Discord server can point its bot at the same Valo server. Each has its own list and its own picks, and the app shows a tab for each. When the bot is removed from a Discord server, or that server's `/settings` are reset or pointed at another Valo server, the bot tells the server and its tab goes at once. A Discord server the bot hasn't reported for 30 minutes (it was removed while the bot was off) drops out too. Its picks are kept, in case it comes back.
 
 For the app:
 
@@ -139,6 +139,7 @@ For the bot (bot secret):
 | Request                              | Body                                       | Answer                                                    |
 | ------------------------------------ | ------------------------------------------ | --------------------------------------------------------- |
 | `PUT /api/requests/notify/members`   | `{"guild": {"id", "name"}, "channel": {"id", "name"} or null, "members": [...]}`, or `{"guild": {…}, "error": "…"}` | `200`. Sent every 10 minutes and after the channel changes |
+| `DELETE /api/requests/notify/members?guild=<id>` |                                | `200`. The bot left that Discord server or no longer points here: its tab goes |
 | `GET /api/requests/notify?guild=<id>` |                                           | `{"users": ["123456789012345678", …]}`: who to DM for that server. Without `guild`: everyone picked anywhere |
 
 `members` is everyone in that Discord server except bots. `name` is their nickname there, or else their display name. `avatar` may be `null`. Ids are strings. Listing members needs the bot's **Server Members Intent** ([how to turn it on](discord-bot.md#8-make-the-bot-invitable-by-others-bot-owner)).

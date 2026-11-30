@@ -108,6 +108,7 @@ Compare the secret in constant time (`hash_equals`, `hmac.compare_digest`):
 | `POST /api/log`                          | optional: `{level, message}` lines for the Valo admin log (cards deleted, DMs that failed) |
 | `GET /api/requests/notify?guild=<id>`    | optional: when there's a new pending request. Answer `{"users": ["<discord id>", …]}`, the people the admin picked in that Discord server |
 | `PUT /api/requests/notify/members`       | optional: every 10 minutes. Body `{"guild": {id, name}, "channel": {id, name}, "members": [{id, name, username, avatar}]}`, or `{"guild": {…}, "error": "…"}` when Discord won't list members. Keep each Discord server apart. Keep it for the app's Admin › Requests panel |
+| `DELETE /api/requests/notify/members?guild=<id>` | optional: when the bot leaves that Discord server, or its `/settings` are reset or moved to another Valo server. Drop that server's list |
 
 Statuses are `pending | approved | available | denied`. When an admin sets a final status (`available`
 or `denied`), set `notified = null` so the bot picks it up on its next poll. A server without the two
@@ -163,6 +164,8 @@ that fails is written to the admin log.
 To offer the list of people, the bot sends the Valo server everyone (not bots) in the Discord server, every
 10 minutes and right after `/settings channel`. It says which Discord server the list is for, so several
 Discord servers can share one Valo server: each keeps its own list and picks, and gets its own tab in the app.
+When the bot leaves a Discord server, or its settings there are reset or moved to another Valo server, the
+bot tells the old Valo server, which drops that tab at once.
 Discord only gives a bot a server's member list when the Server Members Intent is on. When it's off, the bot
 sends that reason instead, and the app shows it on that server's tab.
 
