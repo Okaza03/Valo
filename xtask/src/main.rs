@@ -9,9 +9,11 @@ type Res<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const NAME: &str = "valo";
 /// Prebuilt shared FFmpeg (LGPL) that Windows builds link and ship. Keep its
-/// version in step with ffmpeg-sys-next, which builds release/<its major.minor>
-/// from source on Linux. `{}` is `win64` or `winarm64`.
-const FFMPEG_URL: &str = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-{}-lgpl-shared-9.0.zip";
+/// major version in step with ffmpeg-sys-next, which builds release/<its
+/// major.minor> from source on Linux. BtbN only keeps the newest minor
+/// release of each major (9.0 went when 9.1 came), and a newer minor is
+/// compatible. `{}` is `win64` or `winarm64`.
+const FFMPEG_URL: &str = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-{}-lgpl-shared-9.1.zip";
 
 /// A Windows CPU to build for: `x86_64` (default) or `aarch64` (`arm64`).
 #[derive(Clone, Copy, PartialEq)]
