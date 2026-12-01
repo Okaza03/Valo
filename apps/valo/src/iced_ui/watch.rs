@@ -10,8 +10,8 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::keyboard::{key::Named, Key, Modifiers};
 use iced::widget::canvas::{self as cv, Frame, Geometry, Text};
 use iced::widget::{
-    button, canvas, column, container, mouse_area, pin, responsive, row, scrollable, shader, space,
-    stack, text, tooltip, vertical_slider, Space,
+    button, canvas, column, container, mouse_area, opaque, pin, responsive, row, scrollable,
+    shader, space, stack, text, text_editor, tooltip, vertical_slider, Space,
 };
 use iced::{
     gradient, mouse, Background, Color, Element, Length, Padding, Point, Radians, Rectangle,
@@ -98,6 +98,8 @@ pub enum Msg {
     ToggleMaximize,
     /// Skip Intro / Skip Recap: jump to this time.
     SkipTo(f64),
+    /// Selecting in the Info panel: section, row, what the pointer or keys did.
+    InfoAction(usize, usize, text_editor::Action),
     /// Watch Credits: stop the countdown and hide Next Episode.
     KeepWatching,
 }
@@ -188,7 +190,15 @@ pub struct Watch {
     auto_next: Option<f64>,
     /// Watch Credits was pressed: no Next Episode popup for this episode.
     credits_kept: bool,
+    /// The Info panel's values while it's open, as selectable text.
+    info: Vec<InfoSection>,
 }
+
+/// A heading of the Info panel and its rows: label, value, the value to select in.
+type InfoSection = (
+    &'static str,
+    Vec<(&'static str, String, text_editor::Content)>,
+);
 
 /// The button over the corner of the timeline.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -233,6 +243,7 @@ impl Watch {
             markers: Vec::new(),
             auto_next: None,
             credits_kept: false,
+            info: Vec::new(),
         }
     }
 
@@ -545,7 +556,18 @@ impl Watch {
             }
             Msg::Drag => out = Out::Drag,
             Msg::ToggleMaximize => out = Out::ToggleMaximize,
+            Msg::InfoAction(s, r, action) => {
+                // select and copy, never change the text
+                if !action.is_edit() {
+                    if let Some((_, _, content)) =
+                        self.info.get_mut(s).and_then(|(_, rows)| rows.get_mut(r))
+                    {
+                        content.perform(action);
+                    }
+                }
+            }
         }
+        self.sync_info();
         // anything done with the controls keeps them up
         if !matches!(out, Out::Close) {
             env.audio.shared.set_volume(env.cfg.volume);
@@ -1501,10 +1523,75 @@ impl Watch {
                     .on_press(Msg::CloseMenu)
                     .into(),
             );
+            // opaque: a click inside (selecting Info text, say) mustn't reach
+            // the layer under it and close the menu
             layers.push(at(
                 mr,
-                container(body).width(w).height(h).style(style::popup),
+                opaque(container(body).width(w).height(h).style(style::popup)),
             ));
+        }
+    }
+
+    /// What the Info panel shows for the video playing.
+    fn info_rows(&self) -> Vec<(&'static str, Vec<crate::specs::Row>)> {
+        let item = self.current.and_then(|i| self.items.get(i));
+        match (self.player.as_ref(), item) {
+            (Some(p), Some(it)) => {
+                let title = if it.subtitle.is_empty() || !it.episode {
+                    it.title.clone()
+                } else {
+                    format!("{} · {}", it.title, it.subtitle)
+                };
+                let mut s = p
+                    .meta
+                    .specs
+                    .sections(p.clock(), it.file_name.as_deref(), &title);
+                if let Some((_, video)) = s.iter_mut().find(|(n, _)| *n == "VIDEO") {
+                    video.push(("Decoding", p.decoding()));
+                }
+                s
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Keep the Info panel's text in step with the video while it's open. A
+    /// value is only replaced when it changes, so a selection in it stays.
+    fn sync_info(&mut self) {
+        if self.menu != Some(Menu::Info) {
+            self.info.clear();
+            return;
+        }
+        let fresh = self.info_rows();
+        let same_shape = fresh.len() == self.info.len()
+            && fresh.iter().zip(&self.info).all(|((n, rows), (m, old))| {
+                n == m
+                    && rows.len() == old.len()
+                    && rows.iter().zip(old).all(|((l, _), (k, _, _))| l == k)
+            });
+        if !same_shape {
+            self.info = fresh
+                .into_iter()
+                .map(|(name, rows)| {
+                    let rows = rows
+                        .into_iter()
+                        .map(|(label, v)| {
+                            let content = text_editor::Content::with_text(&v);
+                            (label, v, content)
+                        })
+                        .collect();
+                    (name, rows)
+                })
+                .collect();
+            return;
+        }
+        for ((_, rows), (_, old)) in fresh.into_iter().zip(&mut self.info) {
+            for ((_, v), (_, value, content)) in rows.into_iter().zip(old) {
+                if *value != v {
+                    *content = text_editor::Content::with_text(&v);
+                    *value = v;
+                }
+            }
         }
     }
 
@@ -1578,35 +1665,18 @@ impl Watch {
             }
             Menu::Info => {
                 let w = 440.0;
-                let info = match (self.player.as_ref(), item) {
-                    (Some(p), Some(it)) => {
-                        let title = if it.subtitle.is_empty() || !it.episode {
-                            it.title.clone()
-                        } else {
-                            format!("{} · {}", it.title, it.subtitle)
-                        };
-                        let mut s =
-                            p.meta
-                                .specs
-                                .sections(p.clock(), it.file_name.as_deref(), &title);
-                        if let Some((_, video)) = s.iter_mut().find(|(n, _)| *n == "VIDEO") {
-                            video.push(("Decoding", p.decoding()));
-                        }
-                        s
-                    }
-                    _ => Vec::new(),
-                };
+                let info = &self.info;
                 let rows: usize = info.iter().map(|(_, r)| r.len()).sum();
                 let h =
                     (12.0 + info.len() as f32 * 44.0 + rows as f32 * INFO_ROW).min(room.max(160.0));
                 let mut col = column![];
-                for (name, rows) in info {
+                for (s, (name, rows)) in info.iter().enumerate() {
                     col = col.push(heading(name));
-                    for (label, value) in rows {
+                    for (r, (label, _, value)) in rows.iter().enumerate() {
                         col = col.push(
                             row![
-                                text(label).size(13).color(gray(150)).width(150),
-                                text(value).size(13).color(gray(225)).width(Length::Fill),
+                                text(*label).size(13).color(gray(150)).width(150),
+                                info_value(value, s, r),
                             ]
                             .spacing(0)
                             .padding(Padding::default().left(18.0).right(18.0).bottom(6.0)),
@@ -1856,6 +1926,34 @@ fn ctl<'a>(
 
 /// A clickable line in a player menu: a check when `checked` is Some(true),
 /// a chevron when it opens more.
+/// A value in the Info panel: looks like text, but can be selected and
+/// copied (Ctrl+C). Only the keys for that are taken, so the player's own
+/// shortcuts (Space, arrows, C…) keep working while something is selected.
+fn info_value(content: &text_editor::Content, s: usize, r: usize) -> Element<'_, Msg> {
+    use text_editor::Binding;
+    text_editor(content)
+        .on_action(move |a| Msg::InfoAction(s, r, a))
+        .key_binding(|key| match Binding::from_key_press(key)? {
+            b @ (Binding::Copy
+            | Binding::Select(_)
+            | Binding::SelectWord
+            | Binding::SelectLine
+            | Binding::SelectAll
+            | Binding::Unfocus) => Some(b),
+            _ => None,
+        })
+        .size(13)
+        .padding(0)
+        .style(|_, _| text_editor::Style {
+            background: Background::Color(Color::TRANSPARENT),
+            border: iced::Border::default(),
+            placeholder: gray(150),
+            value: gray(225),
+            selection: white(70),
+        })
+        .into()
+}
+
 fn menu_row<'a>(
     w: f32,
     label: String,
