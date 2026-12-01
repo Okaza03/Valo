@@ -100,6 +100,8 @@ pub enum Msg {
     SkipTo(f64),
     /// Selecting in the Info panel: section, row, what the pointer or keys did.
     InfoAction(usize, usize, text_editor::Action),
+    /// Copy all: everything in the Info panel onto the clipboard.
+    InfoCopyAll,
     /// Watch Credits: stop the countdown and hide Next Episode.
     KeepWatching,
 }
@@ -114,6 +116,8 @@ pub enum Out {
     Fullscreen(bool),
     Drag,
     ToggleMaximize,
+    /// Put this on the clipboard.
+    Copy(String),
 }
 
 /// What the player borrows from the app.
@@ -192,6 +196,8 @@ pub struct Watch {
     credits_kept: bool,
     /// The Info panel's values while it's open, as selectable text.
     info: Vec<InfoSection>,
+    /// When Copy all was last pressed: it says Copied for a moment.
+    info_copied: Option<Instant>,
 }
 
 /// A heading of the Info panel and its rows: label, value, the value to select in.
@@ -244,6 +250,7 @@ impl Watch {
             auto_next: None,
             credits_kept: false,
             info: Vec::new(),
+            info_copied: None,
         }
     }
 
@@ -565,6 +572,10 @@ impl Watch {
                         content.perform(action);
                     }
                 }
+            }
+            Msg::InfoCopyAll => {
+                self.info_copied = Some(Instant::now());
+                out = Out::Copy(self.info_text());
             }
         }
         self.sync_info();
@@ -1581,6 +1592,22 @@ impl Watch {
         }
     }
 
+    /// The Info panel as plain text, for Copy all:
+    /// a heading, then "Label: value" lines, a blank line between sections.
+    fn info_text(&self) -> String {
+        self.info
+            .iter()
+            .map(|(name, rows)| {
+                let lines: Vec<String> = rows
+                    .iter()
+                    .map(|(label, value, _)| format!("{label}: {value}"))
+                    .collect();
+                format!("{name}\n{}", lines.join("\n"))
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+
     /// The open menu: its width, height and contents.
     fn menu_body(&self, m: Menu, rect: R) -> (f32, f32, Element<'_, Msg>) {
         let room = rect.h - TOP_H - BOTTOM_H;
@@ -1656,8 +1683,31 @@ impl Watch {
                 let h =
                     (12.0 + info.len() as f32 * 44.0 + rows as f32 * INFO_ROW).min(room.max(160.0));
                 let mut col = column![];
+                let copied = self
+                    .info_copied
+                    .is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
                 for (s, (name, rows)) in info.iter().enumerate() {
-                    col = col.push(heading(name));
+                    if s == 0 {
+                        // Copy all, at the right of the first heading
+                        let copy = button(
+                            text(if copied { "Copied" } else { "Copy all" })
+                                .size(12.5)
+                                .color(gray(if copied { 150 } else { 210 })),
+                        )
+                        .padding([4, 10])
+                        .style(style::bare(white(24), 6.0))
+                        .on_press(Msg::InfoCopyAll);
+                        col = col.push(
+                            row![
+                                heading(name),
+                                space::horizontal(),
+                                container(copy).padding(Padding::default().top(9.0).right(10.0)),
+                            ]
+                            .height(44),
+                        );
+                    } else {
+                        col = col.push(heading(name));
+                    }
                     for (r, (label, _, value)) in rows.iter().enumerate() {
                         col = col.push(
                             row![
