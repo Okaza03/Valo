@@ -309,6 +309,11 @@ unsafe extern "C" fn interrupted(opaque: *mut c_void) -> c_int {
 /// a stalled network read gives up as soon as the player is dropped.
 fn open_input(src: &Source, sh: &Arc<Shared>) -> Result<ffmpeg::format::context::Input> {
     let mut opts = Dictionary::new();
+    // Fragmented MP4 (YouTube downloads, say): take the fragments' times from
+    // the index at the end of the file. Left on auto, FFmpeg instead hops
+    // through every fragment while opening, a request each over the network:
+    // a minute before a 20-minute episode starts.
+    opts.set("use_mfra_for", "dts");
     let url = match src {
         Source::File(p) => p.to_string_lossy().into_owned(),
         Source::Url { url, auth } => {
@@ -347,7 +352,40 @@ fn open_input(src: &Source, sh: &Arc<Shared>) -> Result<ffmpeg::format::context:
             sys::avformat_close_input(&mut ps);
             return Err(ffmpeg::Error::from(r).into());
         }
-        Ok(ffmpeg::format::context::Input::wrap(ps))
+        let mut ictx = ffmpeg::format::context::Input::wrap(ps);
+        fragmented_duration(&mut ictx);
+        Ok(ictx)
+    }
+}
+
+/// A fragmented MP4 opened from its index (see `use_mfra_for` above) only
+/// knows the length of its first fragment. Jump to the last fragment, find
+/// where its packets end, and come back to the start: a couple of requests,
+/// where reading every fragment's header took hundreds. Other files, whose
+/// streams know their frame count, are left alone.
+fn fragmented_duration(ictx: &mut ffmpeg::format::context::Input) {
+    const FAR: i64 = 100 * 24 * 3600 * 1_000_000; // 100 days, in AV_TIME_BASE
+    let fragmented = ictx.format().name().contains("mp4")
+        && ictx.streams().count() > 0
+        && ictx.streams().all(|s| s.frames() == 0);
+    if !fragmented || ictx.seek(FAR, ..FAR).is_err() {
+        return;
+    }
+    let tb: Vec<Rational> = ictx.streams().map(|s| s.time_base()).collect();
+    // SAFETY: reads a field of the live context (AV_NOPTS_VALUE when unknown)
+    let start = unsafe { (*ictx.as_ptr()).start_time }.max(0);
+    let mut end = 0i64;
+    for (s, pkt) in ictx.packets().take(20_000) {
+        if let Some(pts) = pkt.pts() {
+            use ffmpeg::Rescale;
+            let t = (pts + pkt.duration()).rescale(tb[s.index()], ffmpeg::rescale::TIME_BASE);
+            end = end.max(t - start);
+        }
+    }
+    let _ = ictx.seek(0, ..0);
+    if end > ictx.duration() {
+        // SAFETY: the context is live and owned by `ictx`
+        unsafe { (*ictx.as_mut_ptr()).duration = end };
     }
 }
 
@@ -709,6 +747,50 @@ mod tests {
                 assert!(how.starts_with("Software"), "{how}");
             }
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A fragmented MP4 (as YouTube downloads are) opens from the index at its
+    /// end instead of reading every fragment, and still knows its full length
+    /// and seeks to the right place.
+    #[test]
+    fn fragmented_mp4_opens_from_its_index() {
+        let dir = std::env::temp_dir().join(format!("valo-frag-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let clip = dir.join("frag.mp4");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi"])
+            .args(["-i", "testsrc=size=320x240:rate=24", "-t", "8"])
+            .args(["-c:v", "libx264", "-g", "24"])
+            .args(["-movflags", "+frag_keyframe+empty_moov"])
+            .arg(&clip)
+            .status();
+        if !made.is_ok_and(|s| s.success()) {
+            eprintln!("no ffmpeg with libx264 here; skipping");
+            return;
+        }
+        let audio = Arc::new(AudioShared::new(false, 48000));
+        let mut p = Player::open(&Source::File(clip), audio, false).unwrap();
+        // the first fragment alone is about a second long
+        assert!(
+            (p.meta.duration - 8.0).abs() < 0.1,
+            "duration {}",
+            p.meta.duration
+        );
+        p.seek(5.0);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let f = loop {
+            if let Some(f) = p.sh.vq.lock().unwrap().pop_front() {
+                break f;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no frame after the seek"
+            );
+            thread::sleep(Duration::from_millis(5));
+        };
+        assert!((f.t - 5.0).abs() < 0.1, "landed at {}", f.t);
+        drop(p);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
