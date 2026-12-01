@@ -1,5 +1,15 @@
 # valo
 
+## 0.13.1
+
+### Patch Changes
+
+- acbe7ac: Player: no more grey static in the dark fades behind the top and bottom bars, which showed over black scenes and while a video loads.
+- 8a5cf49: Fragmented MP4s (as YouTube downloads are) start in about a second from the server instead of a minute: the player reads their index instead of every fragment, and still knows how long they are.
+- 3b60cfc: Player › Info: a Copy all button puts everything in the panel on the clipboard, one "Label: value" line each, sections apart.
+- 5083d74: Player › Info: the values can be selected with the mouse (double-click a word, triple-click a line, Ctrl+A) and copied with Ctrl+C. A click inside the panel, or any other player menu, no longer closes it.
+- d5fd6a4: No more blocks of garbage pixels flickering over fullscreen video on high-refresh screens (seen at 480 Hz with NVIDIA under KDE Wayland). While playing, the player redraws 60 times a second instead of on every display refresh, which also means far less drawing on fast screens.
+
 ## 0.13.0
 
 ### Minor Changes
