@@ -16,7 +16,10 @@ val keystore: String? = System.getenv("VALO_KEYSTORE")
 
 android {
     namespace = "io.github.okaza03.valo"
-    compileSdk = 37
+    // Compose 1.13 needs the 37.1 platform (minor SDK release)
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "io.github.okaza03.valo"
