@@ -980,6 +980,7 @@ impl App {
             watch::Out::Fullscreen(on) => self.set_fullscreen(on),
             watch::Out::Drag => self.update(Message::Drag),
             watch::Out::ToggleMaximize => self.update(Message::ToggleMaximize),
+            watch::Out::Copy(t) => iced::clipboard::write(t),
         }
     }
 
