@@ -10,12 +10,12 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::keyboard::{key::Named, Key, Modifiers};
 use iced::widget::canvas::{self as cv, Frame, Geometry, Text};
 use iced::widget::{
-    button, canvas, column, container, mouse_area, opaque, pin, responsive, row, scrollable,
+    button, canvas, column, container, image, mouse_area, opaque, pin, responsive, row, scrollable,
     shader, space, stack, text, text_editor, tooltip, vertical_slider, Space,
 };
 use iced::{
-    gradient, mouse, Background, Color, Element, Length, Padding, Point, Radians, Rectangle,
-    Renderer, Size, Theme,
+    gradient, mouse, Background, Color, ContentFit, Element, Length, Padding, Point, Radians,
+    Rectangle, Renderer, Size, Theme,
 };
 
 use super::icon::{self, Icon};
@@ -1053,26 +1053,12 @@ impl Watch {
         let top = R::new(rect.x, rect.y, rect.w, TOP_H);
         let bottom = R::new(rect.x, rect.bottom() - BOTTOM_H, rect.w, BOTTOM_H);
         let shade = |r: R, down: bool| -> Element<'a, Msg> {
-            let (dark, fade) = (black(235), black(0));
-            let g = gradient::Linear::new(Radians(std::f32::consts::PI));
-            let g = if down {
-                g.add_stop(0.0, dark)
-                    .add_stop(0.5, dark)
-                    .add_stop(1.0, fade)
-            } else {
-                g.add_stop(0.0, fade)
-                    .add_stop(0.4, fade)
-                    .add_stop(1.0, dark)
-            };
             at(
                 r,
-                container(space())
+                image(shade_image(down))
                     .width(r.w)
                     .height(r.h)
-                    .style(move |_| container::Style {
-                        background: Some(Background::Gradient(g.into())),
-                        ..container::Style::default()
-                    }),
+                    .content_fit(ContentFit::Fill),
             )
         };
         layers.push(shade(R::new(top.x, top.y, top.w, TOP_H + 30.0), true));
@@ -1846,6 +1832,28 @@ fn fit(r: R, w: f32, h: f32) -> R {
 }
 
 /// `el` with its top left corner at `r`'s.
+/// The dark fade behind the top bar (`down`: dark at the top) or the bottom
+/// bar, as a 1×256 picture stretched over it. Not an iced gradient: those add
+/// a little noise against banding, which shows as grey static over black.
+fn shade_image(down: bool) -> image::Handle {
+    static SHADES: std::sync::OnceLock<[image::Handle; 2]> = std::sync::OnceLock::new();
+    let make = |down: bool| {
+        let px = (0..256u16)
+            .flat_map(|i| {
+                let t = f32::from(i) / 255.0; // 0 at the top
+                let a = if down {
+                    ((1.0 - t) / 0.5).min(1.0)
+                } else {
+                    ((t - 0.4) / 0.6).max(0.0)
+                };
+                [0, 0, 0, (a * 235.0).round() as u8]
+            })
+            .collect::<Vec<u8>>();
+        image::Handle::from_rgba(1, 256, px)
+    };
+    SHADES.get_or_init(|| [make(true), make(false)])[usize::from(!down)].clone()
+}
+
 fn at<'a>(r: R, el: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
     pin(el).x(r.x).y(r.y).into()
 }
