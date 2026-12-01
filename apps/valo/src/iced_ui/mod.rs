@@ -46,6 +46,9 @@ use login::Login;
 use setup::Setup;
 use watch::Watch;
 
+/// How often the player redraws while playing (see `subscription`).
+const PLAYING_TICK: Duration = Duration::from_micros(16_667);
+
 /// What a screen asks the app to do after a message or a tick.
 pub enum Out {
     None,
@@ -326,10 +329,16 @@ impl App {
             ) => Some(Message::Window(e)),
             _ => None,
         });
-        // playing: a tick per displayed frame; else now and then, for
-        // loads finishing, the volume slider closing, a click turning into a pause
+        // playing: 60 ticks a second, each drawing the newest due frame. Not
+        // one per display refresh: on a 480 Hz screen, NVIDIA under KWin then
+        // flickers blocks of garbage over the fullscreen video, and it's a lot
+        // of drawing for a picture that changes 24–60 times a second.
+        // Else now and then, for loads finishing, the volume slider closing,
+        // a click turning into a pause.
         let ticks = match &self.watch {
-            Some(w) if w.playing() => window::frames().map(|_| Message::Watch(watch::Msg::Tick)),
+            Some(w) if w.playing() => {
+                iced::time::every(PLAYING_TICK).map(|_| Message::Watch(watch::Msg::Tick))
+            }
             Some(_) => iced::time::every(Duration::from_millis(50))
                 .map(|_| Message::Watch(watch::Msg::Tick)),
             None if self.stage.busy() || self.images.busy() => {
