@@ -98,11 +98,22 @@ impl<T: Send + 'static> Job<T> {
     }
 }
 
+/// Fifo waits for the display's refresh and never tears. On Wayland, though,
+/// NVIDIA's driver shows blocks of garbage pixels over a fullscreen window
+/// presented that way (KWin hands its buffers straight to the display), so
+/// there it's Immediate: the compositor still keeps the picture from tearing.
+fn present_mode() -> &'static str {
+    if cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        "immediate"
+    } else {
+        "fifo"
+    }
+}
+
 pub fn run(files: Vec<PathBuf>) -> iced::Result {
-    // Fifo: wait for the display's refresh, never tear. Iced reads its present
-    // mode from here; a value the user set wins.
+    // Iced reads its present mode from here; a value the user set wins.
     if std::env::var_os("ICED_PRESENT_MODE").is_none() {
-        std::env::set_var("ICED_PRESENT_MODE", "fifo");
+        std::env::set_var("ICED_PRESENT_MODE", present_mode());
     }
     let cfg = Config::load();
     let scale = cfg.ui_scale.clamp(0.5, 2.0);
