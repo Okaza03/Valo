@@ -16,7 +16,10 @@ val keystore: String? = System.getenv("VALO_KEYSTORE")
 
 android {
     namespace = "io.github.okaza03.valo"
-    compileSdk = 37
+    // Compose 1.13 needs the 37.1 platform (minor SDK release)
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "io.github.okaza03.valo"
@@ -83,7 +86,7 @@ android {
 
 dependencies {
     val media3 = "1.11.1"
-    val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
+    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
     implementation(composeBom)
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.ui:ui")
@@ -91,7 +94,7 @@ dependencies {
     "phoneImplementation"("androidx.compose.material3:material3")
     // the Cast button, and playing on a Chromecast or Google TV
     "phoneImplementation"("com.google.android.gms:play-services-cast-framework:23.0.0")
-    "phoneImplementation"("androidx.mediarouter:mediarouter:1.8.1")
+    "phoneImplementation"("androidx.mediarouter:mediarouter:1.9.0")
     "phoneImplementation"("androidx.appcompat:appcompat:1.8.0")
     // surround sound as stereo, for Chromecasts that won't take it (StereoStream.kt)
     "phoneImplementation"("androidx.media3:media3-muxer:$media3")
@@ -109,7 +112,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("io.coil-kt.coil3:coil-compose:3.6.3")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.12.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     testImplementation("junit:junit:4.13.2")
