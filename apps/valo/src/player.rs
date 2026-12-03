@@ -635,8 +635,22 @@ impl Decoder {
                     audio.rate,
                 )?);
             }
-            let mut out = frame::Audio::empty();
-            a.rs.as_mut().unwrap().run(&f, &mut out)?;
+            let rs = a.rs.as_mut().unwrap();
+            // Room for every sample this frame turns into. Left empty,
+            // ffmpeg-next sizes the output like the input, which drops
+            // samples when going up in rate (44.1 kHz to 48 kHz: 8% of the
+            // audio), and the audio clock then falls behind the picture
+            // until playback stalls.
+            // SAFETY: rs wraps a live, initialised SwrContext
+            let room =
+                unsafe { ffmpeg::sys::swr_get_out_samples(rs.as_mut_ptr(), f.samples() as c_int) };
+            let mut out = frame::Audio::new(
+                Sample::F32(SampleType::Packed),
+                room.max(f.samples() as c_int) as usize,
+                ChannelLayout::STEREO,
+            );
+            out.set_rate(audio.rate);
+            rs.run(&f, &mut out)?;
             let bytes = out.data(0);
             let n = (out.samples() * 2 * 4).min(bytes.len());
             let samples: Vec<f32> = bytes[..n]
@@ -790,6 +804,37 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         };
         assert!((f.t - 5.0).abs() < 0.1, "landed at {}", f.t);
+        drop(p);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 44.1 kHz audio (YouTube downloads) played on a 48 kHz device comes
+    /// out whole: the audio clock is made of these samples, and when some
+    /// were lost it fell behind the picture until playback stalled.
+    #[test]
+    fn resampled_audio_keeps_every_sample() {
+        let dir = std::env::temp_dir().join(format!("valo-resample-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let clip = dir.join("44k.mp4");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi"])
+            .args(["-i", "testsrc=size=320x240:rate=24", "-f", "lavfi"])
+            .args(["-i", "sine=frequency=440:sample_rate=44100", "-t", "0.8"])
+            .args(["-c:v", "libx264", "-c:a", "aac", "-shortest"])
+            .arg(&clip)
+            .status();
+        if !made.is_ok_and(|s| s.success()) {
+            eprintln!("no ffmpeg with libx264 here; skipping");
+            return;
+        }
+        let audio = Arc::new(AudioShared::new(true, 48000));
+        let p = Player::open(&Source::File(clip), audio.clone(), false).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !p.sh.eof.load(Relaxed) && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let got = audio.buffered_secs();
+        assert!((got - 0.8).abs() < 0.04, "{got:.3} s of audio for 0.8 s");
         drop(p);
         let _ = std::fs::remove_dir_all(dir);
     }
