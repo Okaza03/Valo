@@ -1,5 +1,11 @@
 # valo
 
+## 0.13.2
+
+### Patch Changes
+
+- f1c5820: Videos with 44.1 kHz audio (YouTube downloads, say) no longer freeze after a few seconds, drift out of sync, or play their sound late after skipping: the player dropped about 8% of their audio while converting it for 48 kHz speakers.
+
 ## 0.13.1
 
 ### Patch Changes
