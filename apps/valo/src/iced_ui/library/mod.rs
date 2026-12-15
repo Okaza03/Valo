@@ -374,6 +374,11 @@ impl Library {
         }
     }
 
+    /// On a kids profile: it doesn't see what other users watch.
+    fn kid_profile(&self) -> bool {
+        self.profile.as_ref().is_some_and(|p| p.kid)
+    }
+
     pub fn has_library(&self) -> bool {
         self.lib.is_some()
     }
@@ -1234,7 +1239,7 @@ impl Library {
                     let cards = self.poster_cards(recent.into_iter().take(24), env.progress);
                     page = page.push(row_of("Recently added", &cards, false, None));
                 }
-                "others" => {
+                "others" if !self.kid_profile() => {
                     let cards = self.viewed_cards(lib, env);
                     if !cards.is_empty() {
                         page =

@@ -298,6 +298,7 @@ impl Library {
     pub(super) fn people_work(&mut self) -> bool {
         let mut login = false;
         // what others watched: loaded once, then every minute while it shows
+        let kid = self.kid_profile();
         let v = &mut self.viewed;
         if let Some(r) = v.job.as_mut().and_then(Job::poll) {
             v.job = None;
@@ -306,8 +307,9 @@ impl Library {
                 v.list = list;
             }
         }
-        let shows_viewed =
-            self.view == View::Viewed || (self.view == View::Home && self.layout.shows("others"));
+        let shows_viewed = !kid
+            && (self.view == View::Viewed
+                || (self.view == View::Home && self.layout.shows("others")));
         if shows_viewed && v.job.is_none() && v.at.is_none_or(|t| t.elapsed().as_secs() >= 60) {
             let cl = self.client.clone();
             v.job = Some(Job::spawn(move || cl.viewed()));
