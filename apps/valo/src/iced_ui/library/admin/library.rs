@@ -64,6 +64,8 @@ pub enum Msg {
     Search(String),
     Attention(bool),
     SubsOnly(bool),
+    /// Tick or untick an age rating ("" for titles without one).
+    Rating(String, bool),
     BulkLang(String),
     /// Download subtitles for these titles (server ids).
     BulkSubs(Vec<String>),
@@ -104,6 +106,8 @@ pub struct State {
     search: String,
     /// Only titles missing something.
     attention: bool,
+    /// Only titles with one of these age ratings ("" for none); empty: all.
+    ratings: std::collections::BTreeSet<String>,
     /// The item being edited: the list's copy.
     item: Option<Item>,
     form: Form,
@@ -257,6 +261,12 @@ impl State {
             Msg::Search(s) => self.search = s,
             Msg::Attention(on) => self.attention = on,
             Msg::SubsOnly(on) => self.subs_only = on,
+            Msg::Rating(r, true) => {
+                self.ratings.insert(r);
+            }
+            Msg::Rating(r, false) => {
+                self.ratings.remove(&r);
+            }
             Msg::BulkLang(l) => self.bulk_lang = l,
             Msg::BulkSubs(ids) => {
                 let kind = if self.kind == Kind::Movie {
@@ -495,6 +505,27 @@ impl State {
                     .text_size(14),
             );
         }
+        // every age rating in the library, movies and series alike
+        let all: std::collections::BTreeSet<&str> =
+            cx.movies.iter().chain(cx.series).map(rating_of).collect();
+        if all.len() > 1 {
+            let mut boxes = row![].spacing(14);
+            for r in all {
+                let label = if r.is_empty() { "Not rated" } else { r };
+                boxes = boxes.push(
+                    checkbox(self.ratings.contains(r))
+                        .label(label)
+                        .on_toggle(move |v| send(Msg::Rating(r.to_owned(), v)))
+                        .size(15)
+                        .text_size(14),
+                );
+            }
+            col = col
+                .push(gap(8.0))
+                .push(caps("Age rating", style::MUTED()))
+                .push(gap(4.0))
+                .push(boxes.wrap().vertical_spacing(6));
+        }
         col = col.push(gap(8.0));
         if !cx.catalog {
             col = col
@@ -511,6 +542,7 @@ impl State {
             .filter(|i| q.is_empty() || i.title.to_lowercase().contains(&q))
             .filter(|i| !self.attention || !gaps(i).is_empty())
             .filter(|i| !self.subs_only || !knows_subs || no_subs(i))
+            .filter(|i| self.ratings.is_empty() || self.ratings.contains(rating_of(i)))
             .collect();
         if self.subs_only && knows_subs && !shown.is_empty() {
             let lang = if self.bulk_lang.is_empty() {
@@ -939,6 +971,11 @@ fn framed() -> container::Style {
 }
 
 /// A title in the list: poster, title, year and collection, a dot when it's missing something.
+/// A title's age rating, "" without one.
+fn rating_of(i: &Item) -> &str {
+    i.rating.as_deref().map_or("", str::trim)
+}
+
 fn list_row<'a>(cx: &Cx<'a>, i: &Item, selected: bool) -> Element<'a, LMsg> {
     let mut sub = i.year.map(|y| y.to_string()).unwrap_or_default();
     if let Some(c) = &i.collection {
