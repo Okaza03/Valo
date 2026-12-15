@@ -1,0 +1,57 @@
+# Throwaway: find out why the Apple silicon build can't link FFmpeg 9.1's
+# VideoToolbox code (_vt_pixbuf_set_attachments undefined), across Xcodes.
+name: macos-debug
+on:
+  push:
+    branches: ["macos-m1-debug"]
+permissions:
+  contents: read
+jobs:
+  dmg:
+    strategy:
+      fail-fast: false
+      matrix:
+        xcode: ["default", "16.2", "26"]
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          if [ "${{ matrix.xcode }}" != default ]; then
+            X=$(ls -d /Applications/Xcode_${{ matrix.xcode }}*.app | sort -V | tail -1)
+            echo "using $X"; sudo xcode-select -s "$X"
+          fi
+          xcodebuild -version; clang --version
+      - run: brew install nasm pkg-config meson ninja librsvg
+      - run: rustup update stable --no-self-update
+      - name: Static dav1d
+        run: |
+          git clone --depth 1 --branch 1.5.4 https://code.videolan.org/videolan/dav1d.git "$RUNNER_TEMP/dav1d-src"
+          cd "$RUNNER_TEMP/dav1d-src"
+          meson setup build --buildtype=release --default-library=static \
+            --prefix="$RUNNER_TEMP/dav1d" --libdir=lib -Denable_tools=false -Denable_tests=false
+          ninja -C build install
+          echo "PKG_CONFIG_PATH=$RUNNER_TEMP/dav1d/lib/pkgconfig" >> "$GITHUB_ENV"
+      - id: build
+        continue-on-error: true
+        run: cargo xtask dmg
+      - name: Why the symbol is missing
+        if: steps.build.outcome == 'failure'
+        run: |
+          for o in $(find target/release/build -name 'hwcontext_videotoolbox.o'); do
+            echo "== $o"; nm "$o" | grep -i pixbuf_set_attach || true
+          done
+          f=$(find target/release/build -path '*ffmpeg-9.1*' -name config.h | head -1); echo "== $f"
+          grep -iE 'videotoolbox|HAVE_KCV|CONFIG_VIDEOTOOLBOX' "$f" | head -30 || true
+          c=$(find target/release/build -path '*ffmpeg-9.1*' -name config.mak | head -1)
+          grep -E '^(CFLAGS|LDFLAGS|CC|CPPFLAGS)=' "$c" || true
+          exit 1
+      - uses: actions/upload-artifact@v7
+        if: steps.build.outcome == 'success'
+        with:
+          name: macos-aarch64-xcode-${{ matrix.xcode }}
+          path: target/dist/*.dmg
+          retention-days: 14
