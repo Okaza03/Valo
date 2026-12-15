@@ -48,6 +48,7 @@ fn main() {
 
 /// Names the .desktop file the window's icon comes from: the Flatpak's renamed
 /// copy of valo.desktop, the AppImage's own entry, or valo.desktop.
+#[cfg(target_os = "linux")]
 fn app_id() -> String {
     if let Ok(id) = std::env::var("FLATPAK_ID") {
         id

@@ -1,8 +1,35 @@
-//! Windows only: give the exe its icon and version info, and copy FFmpeg's
-//! DLLs next to it so `cargo run` works.
+//! Windows: give the exe its icon and version info, and copy FFmpeg's DLLs
+//! next to it so `cargo run` works.
+//! macOS: link clang's runtime library, see `macos`.
 fn main() {
     #[cfg(windows)]
     windows();
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        macos();
+    }
+}
+
+/// FFmpeg's VideoToolbox code uses `@available`, which compiles to calls to
+/// `__isPlatformVersionAtLeast` in clang's runtime (libclang_rt.osx.a). clang
+/// links that by itself, but rustc links with -nodefaultlibs, so name it here.
+fn macos() {
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    let cc = std::env::var("CC").unwrap_or_else(|_| "clang".into());
+    let out = Command::new(&cc)
+        .arg("--print-resource-dir")
+        .output()
+        .expect("can't run clang to find its runtime library");
+    let dir = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()).join("lib/darwin");
+    assert!(
+        dir.join("libclang_rt.osx.a").is_file(),
+        "no libclang_rt.osx.a in {}",
+        dir.display()
+    );
+    println!("cargo:rerun-if-env-changed=CC");
+    println!("cargo:rustc-link-search=native={}", dir.display());
+    println!("cargo:rustc-link-lib=static=clang_rt.osx");
 }
 
 #[cfg(windows)]
