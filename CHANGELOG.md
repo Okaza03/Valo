@@ -1,5 +1,18 @@
 # valo
 
+## 0.14.0
+
+### Minor Changes
+
+- fb4668e: Admin › Library: tick age ratings to show only the movies and series with those ratings.
+- 7f2f608: Kids accounts: admins can make a user a kids account with an age limit, from Admin › Users, and change or remove the limit later. A kids account only sees movies and series rated for that age or younger; the bundled server hides everything else (unrated titles and addons too) and won't stream it.
+- 7f2f608: An experimental macOS app (.dmg for Apple silicon and Intel) on each release. It says it's experimental when it starts, and in Settings.
+- 7f2f608: Profiles: an account can have up to 5 profiles, picked on a "Who's watching?" screen after signing in and on every start, in the desktop app and the Android TV and phone apps. Each profile has its own progress and My list, and can be a kids profile with an age limit or locked with a 4-digit PIN. Switch profile in the profile menu goes back to the picker without signing out.
+
+### Patch Changes
+
+- 640ec12: A kids profile no longer shows the "Viewed by other users" row on the home page.
+
 ## 0.13.2
 
 ### Patch Changes
