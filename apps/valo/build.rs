@@ -13,10 +13,17 @@ fn windows() {
     let icon = "../../packaging/windows/valo.ico";
     println!("cargo:rerun-if-changed={icon}");
     println!("cargo:rerun-if-env-changed=FFMPEG_DIR");
+    // a test build (VALO_TEST=1) calls itself Valo Test, see main.rs
+    println!("cargo:rerun-if-env-changed=VALO_TEST");
+    let name = if env::var_os("VALO_TEST").is_some() {
+        "Valo Test"
+    } else {
+        "Valo"
+    };
     let mut res = winresource::WindowsResource::new();
     res.set_icon(icon)
-        .set("FileDescription", "Valo")
-        .set("ProductName", "Valo");
+        .set("FileDescription", name)
+        .set("ProductName", name);
     res.compile().expect("can't embed the Windows icon");
 
     // OUT_DIR is target/<profile>/build/valo-<hash>/out

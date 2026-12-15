@@ -26,6 +26,7 @@ import io.github.okaza03.valo.ui.RemoteScreen
 import io.github.okaza03.valo.ui.StreamingScreen
 import io.github.okaza03.valo.ui.PlayerScreen
 import io.github.okaza03.valo.ui.ProfileScreen
+import io.github.okaza03.valo.ui.ProfilesScreen
 import io.github.okaza03.valo.ui.SetupScreen
 import io.github.okaza03.valo.ui.Splash
 import io.github.okaza03.valo.ui.WhatsNew
@@ -143,6 +144,7 @@ private fun App(model: AppModel) {
         is Screen.Loading -> LoadingScreen(s.message)
         is Screen.Setup -> SetupScreen(model, s.error)
         is Screen.Login -> LoginScreen(model, s.error)
+        is Screen.Profiles -> ProfilesScreen(model, s.error)
         Screen.Home -> if (lib != null) HomeScreen(model, lib)
         is Screen.Grid -> if (lib != null) GridScreen(model, lib, s.kind)
         is Screen.Details -> if (lib != null) {

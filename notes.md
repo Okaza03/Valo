@@ -16,6 +16,8 @@ A fix for videos that froze or went out of sync in the player.
 | `valo-v0.13.2-x86_64.flatpak` | any distro with Flatpak (updates itself and through `flatpak update`; added a few minutes after the others) |
 | `valo_0.13.2-1_amd64.deb` | Debian / Ubuntu / Mint |
 | `valo-0.13.2-linux-x86_64.tar.gz` | manual install |
+| `valo-v0.13.2-macos-aarch64-experimental.dmg` | **Experimental:** Mac with Apple silicon, macOS 11+ (expect some errors) |
+| `valo-v0.13.2-macos-x86_64-experimental.dmg` | **Experimental:** Mac with Intel, macOS 11+ (expect some errors) |
 | `valo-v0.13.2-androidtv.apk` | Android TV and Google TV (updates itself) |
 | `valo-v0.13.2-android.apk` | Android phones and tablets (updates itself) |
 

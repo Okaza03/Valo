@@ -716,7 +716,59 @@ pub struct Me {
     /// An admin asked them to pick a new password.
     #[serde(default)]
     pub must_change_password: bool,
+    /// The profile this sign-in is on, on servers with profiles.
+    #[serde(default)]
+    pub profile: Option<Profile>,
 }
+
+/// One of the signed-in account's profiles (`GET /api/profiles`): who's
+/// watching, with their own progress and My list.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    /// The account's own profile, which can't be deleted.
+    #[serde(default)]
+    pub main: bool,
+    /// Has an age limit: only titles rated for `max_age` or younger.
+    #[serde(default)]
+    pub kid: bool,
+    #[serde(default)]
+    pub max_age: Option<u32>,
+    /// Switching into it asks for its 4-digit PIN.
+    #[serde(default)]
+    pub locked: bool,
+}
+
+/// `GET /api/profiles`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Profiles {
+    pub profiles: Vec<Profile>,
+    /// The profile this sign-in is on now.
+    #[serde(default)]
+    pub current: Option<String>,
+    /// How many profiles an account can have.
+    #[serde(default = "five")]
+    pub max: usize,
+    /// False on a kids profile: it can pick a profile but not change them.
+    #[serde(default)]
+    pub can_manage: bool,
+}
+
+fn five() -> usize {
+    5
+}
+
+/// Choosing a locked profile needs its PIN (or the PIN given was wrong).
+#[derive(Debug)]
+pub struct PinNeeded(pub String);
+
+impl std::fmt::Display for PinNeeded {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for PinNeeded {}
 
 /// A user as the admin API lists them.
 #[derive(Clone, Debug, Deserialize)]
@@ -727,6 +779,11 @@ pub struct AdminUser {
     pub display_name: Option<String>,
     #[serde(default)]
     pub admin: bool,
+    /// A kids account: they only see titles rated for `max_age`.
+    #[serde(default)]
+    pub kid: bool,
+    #[serde(default)]
+    pub max_age: Option<u32>,
     /// Asked to pick a new password the next time they open the app.
     #[serde(default)]
     pub must_change_password: bool,
@@ -1843,6 +1900,15 @@ fn admin_missing(e: crate::net::Error) -> anyhow::Error {
     }
 }
 
+/// "wrong PIN" -> "Wrong PIN".
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
 /// Percent-encode one URL path segment (a user name).
 pub fn encode_segment(s: &str) -> String {
     let mut out = String::new();
@@ -2394,6 +2460,100 @@ impl Client {
         Ok(())
     }
 
+    // ------------------------------------------------------------ profiles
+
+    fn profiles_req(&self, method: &str, path: &str) -> crate::net::Request {
+        let r = self
+            .agent
+            .request(method, &format!("{}/api/profiles{path}", self.base))
+            .set("Accept", "application/json");
+        match self.auth_header() {
+            Some(h) => r.set("Authorization", &h),
+            None => r,
+        }
+    }
+
+    /// The account's profiles (`GET /api/profiles`); `None` when the server
+    /// has none, and everyone watches as the account.
+    pub fn profiles(&self) -> Result<Option<Profiles>> {
+        if self.info.mode != Mode::Api || self.token.is_none() {
+            return Ok(None);
+        }
+        match self.profiles_req("GET", "").call() {
+            Ok(r) => Ok(r.into_json().ok()),
+            Err(crate::net::Error::Status(404 | 405 | 501, _)) => Ok(None),
+            Err(e) => Err(admin_err(e)),
+        }
+    }
+
+    /// Watch as profile `id` from now on (`POST /api/profiles/<id>/select`).
+    /// A locked one needs `pin`: without it, or with a wrong one, the error
+    /// is a [`PinNeeded`].
+    pub fn select_profile(&self, id: &str, pin: Option<&str>) -> Result<Me> {
+        let body = match pin {
+            Some(p) => serde_json::json!({ "pin": p }),
+            None => serde_json::json!({}),
+        };
+        match self
+            .profiles_req("POST", &format!("/{}/select", encode_segment(id)))
+            .send_json(body)
+        {
+            Ok(r) => Ok(r.into_json()?),
+            Err(crate::net::Error::Status(403, r)) => {
+                let v = r.into_json::<Value>().unwrap_or_default();
+                let msg = v
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Wrong PIN");
+                if v.get("pin_required").and_then(Value::as_bool) == Some(true) {
+                    bail!(PinNeeded(capitalize(msg)))
+                }
+                bail!(capitalize(msg))
+            }
+            Err(e) => Err(admin_err(e)),
+        }
+    }
+
+    /// Add a profile (`POST /api/profiles`): `max_age` makes it a kids
+    /// profile, `pin` (4 digits) locks it.
+    pub fn add_profile(
+        &self,
+        name: &str,
+        max_age: Option<u32>,
+        pin: Option<&str>,
+    ) -> Result<Profile> {
+        let mut body = serde_json::json!({ "name": name.trim() });
+        if let Some(a) = max_age {
+            body["max_age"] = a.into();
+        }
+        if let Some(p) = pin.filter(|p| !p.is_empty()) {
+            body["pin"] = p.into();
+        }
+        let r = self
+            .profiles_req("POST", "")
+            .send_json(body)
+            .map_err(admin_err)?;
+        Ok(r.into_json()?)
+    }
+
+    /// Change a profile (`PATCH /api/profiles/<id>`) with any of `name`,
+    /// `max_age` (null: no limit) and `pin` (null: no PIN).
+    pub fn update_profile(&self, id: &str, body: Value) -> Result<Profile> {
+        let r = self
+            .profiles_req("PATCH", &format!("/{}", encode_segment(id)))
+            .send_json(body)
+            .map_err(admin_err)?;
+        Ok(r.into_json()?)
+    }
+
+    /// Delete a profile with its progress and My list (`DELETE /api/profiles/<id>`).
+    pub fn delete_profile(&self, id: &str) -> Result<()> {
+        self.profiles_req("DELETE", &format!("/{}", encode_segment(id)))
+            .call()
+            .map_err(admin_err)?;
+        Ok(())
+    }
+
     // ------------------------------------------------------------ admin API
 
     /// The server has its own admin web page at `/admin` (any answer but
@@ -2432,11 +2592,15 @@ impl Client {
         password: &str,
         admin: bool,
         display_name: Option<&str>,
+        max_age: Option<u32>,
     ) -> Result<()> {
         let mut body =
             serde_json::json!({ "username": name, "password": password, "admin": admin });
         if let Some(d) = display_name.map(str::trim).filter(|d| !d.is_empty()) {
             body["display_name"] = d.into();
+        }
+        if let Some(age) = max_age {
+            body["max_age"] = age.into();
         }
         self.admin("POST", "users")
             .send_json(body)
@@ -2460,6 +2624,15 @@ impl Client {
         }
         self.admin("PATCH", &format!("users/{}", encode_segment(name)))
             .send_json(body)
+            .map_err(admin_err)?;
+        Ok(())
+    }
+
+    /// Make a user a kids account who only sees titles rated for `age`, or
+    /// (`None`) a normal account again (`PATCH /api/admin/users/<name>` with `max_age`).
+    pub fn admin_set_max_age(&self, name: &str, age: Option<u32>) -> Result<()> {
+        self.admin("PATCH", &format!("users/{}", encode_segment(name)))
+            .send_json(serde_json::json!({ "max_age": age }))
             .map_err(admin_err)?;
         Ok(())
     }

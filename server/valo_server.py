@@ -43,6 +43,18 @@ collections (.valo/collections.json), titles being moved between disks
 (.valo/moving.json: nobody can stream them meanwhile), Stremio addons (.valo/addons.json):
 their catalogs, metadata and subtitles show up for every user, and the home
 page's layout (.valo/layout.json): which rows everyone sees, in what order.
+
+A kids account (--add-user NAME --kid AGE, or from the Admin page) only sees
+the movies and series whose rating ("PG", "TV-14", "12", "FSK 16") is for that
+age or younger; unrated titles and addons are hidden from it, and the server
+won't stream it anything else.
+
+Every account has up to 5 profiles, like a streaming service's "Who's
+watching?": the account's own ("main", which keeps what it watched before
+profiles) and ones its holder adds (/api/profiles), each with its own watch
+progress and My list, an optional 4-digit PIN to switch into it, and an
+optional age limit, which makes it a kids profile. Each sign-in (token) is on
+one profile at a time; switching doesn't sign out.
 """
 
 import argparse
@@ -1192,7 +1204,7 @@ def watchers(progress, users, lib, kind, id, me):
     out = []
     for user, entries in progress.data.items():
         played = [entries[k] for k in keys if k in entries]
-        if user == me or not played or user not in users.users:
+        if user in me or not played or user not in users.users:
             continue
         w = {
             "name": user,
@@ -1232,7 +1244,7 @@ def viewed(progress, users, lib, me, limit=100):
     done = lambda e: e["duration"] > 0 and e["position"] >= 0.90 * e["duration"]
     titles = {}
     for user, entries in progress.data.items():
-        if user == me or user not in users.users:
+        if user in me or user not in users.users:
             continue
         mine = {}
         for key, e in entries.items():
@@ -1304,7 +1316,7 @@ class Users:
         path.write_text(json.dumps(data, indent=2))
         path.chmod(0o600)
 
-    def add(self, name, password, admin=False, display_name=None):
+    def add(self, name, password, admin=False, display_name=None, max_age=None):
         salt = secrets.token_hex(16)
         self.users[name] = {
             "salt": salt,
@@ -1313,6 +1325,8 @@ class Users:
         }
         if display_name:
             self.users[name]["display_name"] = display_name
+        if max_age is not None:
+            self.users[name]["max_age"] = max_age
         self.save("users.json", self.users)
 
     def find(self, name):
@@ -1390,6 +1404,87 @@ class Users:
             self.tokens = {t: s for t, s in self.tokens.items() if s["name"] != name}
             self.save("tokens.json", self.tokens)
 
+    def max_age(self, name):
+        """A kids account's age: they only see titles rated for it. None for everyone else."""
+        age = self.users.get(name, {}).get("max_age") if name else None
+        return age if isinstance(age, int) and not isinstance(age, bool) else None
+
+    def set_max_age(self, name, age):
+        if age is None:
+            self.users[name].pop("max_age", None)
+        else:
+            self.users[name]["max_age"] = age
+        self.save("users.json", self.users)
+
+    MAX_PROFILES = 5
+
+    def profiles(self, name):
+        """The account's profiles, its own ("main") first."""
+        u = self.users.get(name, {})
+        ps = [p for p in u.get("profiles") or [] if isinstance(p, dict) and p.get("id")]
+        if not any(p["id"] == "main" for p in ps):
+            ps.insert(0, {"id": "main"})
+        return ps
+
+    def find_profile(self, name, id):
+        return next((p for p in self.profiles(name) if p["id"] == id), None)
+
+    def profile_age(self, name, p):
+        """A profile's age limit: its own, capped by a kids account's."""
+        ages = [a for a in (self.max_age(name), p.get("max_age")) if isinstance(a, int) and not isinstance(a, bool)]
+        return min(ages) if ages else None
+
+    def profile_view(self, name, p):
+        age = self.profile_age(name, p)
+        return {
+            "id": p["id"],
+            "name": p.get("name") or self.users.get(name, {}).get("display_name") or name,
+            "main": p["id"] == "main",
+            "kid": age is not None,
+            "max_age": age,
+            "locked": bool(p.get("pin")),
+        }
+
+    @staticmethod
+    def data_key(name, profile_id):
+        """Whose progress and lists: the account's own for "main", so nothing
+        watched before profiles is lost."""
+        return name if profile_id == "main" else f"{name}#p:{profile_id}"
+
+    def session_profile(self, token):
+        """The profile a sign-in is on; "main" when it never picked one, or
+        its profile is gone."""
+        s = self.tokens.get(token)
+        if not s:
+            return None
+        return self.find_profile(s["name"], s.get("profile") or "main") or self.find_profile(s["name"], "main")
+
+    def select_profile(self, token, id):
+        with self.lock:
+            self.tokens[token]["profile"] = id
+            self.save("tokens.json", self.tokens)
+
+    def save_profiles(self, name, ps):
+        self.users[name]["profiles"] = ps
+        self.save("users.json", self.users)
+
+    def pin_hash(self, pin):
+        salt = secrets.token_hex(16)
+        return {"salt": salt, "hash": self.hash(pin, salt)}
+
+    def check_pin(self, p, pin):
+        h = p.get("pin")
+        return not h or (isinstance(pin, str) and hmac.compare_digest(h["hash"], self.hash(pin, h["salt"])))
+
+    def drop_profile(self, name, id):
+        """Delete a profile; the devices on it are signed out."""
+        self.save_profiles(name, [p for p in self.profiles(name) if p["id"] != id])
+        with self.lock:
+            self.tokens = {
+                t: s for t, s in self.tokens.items() if not (s["name"] == name and s.get("profile") == id)
+            }
+            self.save("tokens.json", self.tokens)
+
     def admins(self):
         return [n for n in self.users if self.is_admin(n)]
 
@@ -1444,7 +1539,10 @@ class Users:
                 "name": n,
                 "display_name": self.users[n].get("display_name"),
                 "admin": self.is_admin(n),
+                "kid": self.max_age(n) is not None,
+                "max_age": self.max_age(n),
                 "must_change_password": self.must_change_password(n),
+                "profiles": len(self.profiles(n)),
                 "sessions": sessions.get(n, 0),
                 "last_active": max(
                     (t for t in (progress.last_active(n), used.get(n)) if t), default=None
@@ -1480,9 +1578,13 @@ class Progress:
     def last_active(self, user):
         return max((e["updated"] for e in self.data.get(user, {}).values()), default=None)
 
-    def forget(self, user):
+    def forget(self, user, profiles=False):
+        """Drop a user's progress (with `profiles`, their profiles' too)."""
         with self.lock:
-            if self.data.pop(user, None) is not None:
+            keys = [k for k in self.data if k == user or (profiles and k.startswith(f"{user}#p:"))]
+            for k in keys:
+                del self.data[k]
+            if keys:
                 self.path.write_text(json.dumps(self.data, indent=2))
 
     def list(self, user):
@@ -1544,9 +1646,12 @@ class Lists:
         self.path.write_text(json.dumps(self.data, indent=2))
         self.path.chmod(0o600)
 
-    def forget(self, user):
+    def forget(self, user, profiles=False):
         with self.lock:
-            if self.data.pop(user, None) is not None:
+            keys = [k for k in self.data if k == user or (profiles and k.startswith(f"{user}#p:"))]
+            for k in keys:
+                del self.data[k]
+            if keys:
                 self.save()
 
     def mylist(self, user):
@@ -1586,6 +1691,59 @@ def library_ids(lib, kind):
     }
 
 
+# The youngest age each rating is for; ratings that name their age ("12",
+# "12A", "TV-14", "FSK 16", "16+") are read from the number.
+RATING_AGES = {
+    "G": 0, "U": 0, "TV-Y": 0, "TV-G": 0, "ALL": 0, "TV-Y7": 7, "TV-Y7-FV": 7,
+    "PG": 8, "UC": 8, "TV-PG": 10, "PG-13": 13, "R": 17, "TV-MA": 17,
+    "NC-17": 18, "X": 18, "R18": 18,
+}
+
+
+def rating_age(rating):
+    """The age a rating is for; None when it's missing or unknown ("Not Rated")."""
+    if rating is None or isinstance(rating, bool):
+        return None
+    r = str(rating).strip().upper()
+    if r in RATING_AGES:
+        return RATING_AGES[r]
+    m = re.search(r"\d+", r)
+    return int(m.group()) if m and int(m.group()) <= 21 else None
+
+
+def parse_age(v):
+    """A kids account's age from a request: None (not a kids account) or 0-21."""
+    if v is None:
+        return None
+    if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+        raise ValueError
+    age = int(v)
+    if not 0 <= age <= 21:
+        raise ValueError
+    return age
+
+
+def for_kid(data, age):
+    """The library a kid this old sees: only titles rated for their age."""
+    ok = lambda i: (a := rating_age(i.get("rating"))) is not None and a <= age
+    return {**data, "movies": [m for m in data["movies"] if ok(m)],
+            "series": [s for s in data["series"] if ok(s)]}
+
+
+def kid_blocked(data, age):
+    """The files (relative paths) a kid this old mustn't stream."""
+    seen = for_kid(data, age)
+    movies = {m["id"] for m in seen["movies"]}
+    series = {s["id"] for s in seen["series"]}
+    out = {m["id"][2:] for m in data["movies"] if m["id"] not in movies}
+    out |= {
+        e["id"][2:]
+        for s in data["series"] if s["id"] not in series
+        for se in s["seasons"] for e in se["episodes"]
+    }
+    return out
+
+
 def parts_of(path):
     """/api/admin/a/b -> ["a", "b"]"""
     return [unquote(p) for p in path.split("/")[3:]]
@@ -1623,6 +1781,137 @@ def make_handler(
         def user(self):
             """The signed-in user; None without sign-in, where progress has no owner."""
             return users.owner(self.token(), self.client_address[0])
+
+        def profile(self):
+            """(account, profile) of this sign-in; (None, None) without one."""
+            user = self.user()
+            if not user:
+                return None, None
+            return user, users.session_profile(self.token())
+
+        def who(self):
+            """(account, the key its profile's progress and lists are kept under)."""
+            user, p = self.profile()
+            return user, user and users.data_key(user, p["id"])
+
+        def kid_age(self):
+            """The age limit of the signed-in profile; None for everyone else."""
+            user, p = self.profile()
+            return users.profile_age(user, p) if user else None
+
+        def me(self, user, token=None):
+            """/api/me and /api/login: the account, and the profile it's on."""
+            p = users.session_profile(token or self.token())
+            age = users.profile_age(user, p)
+            return {
+                "name": user,
+                # admin pages need an adult profile
+                "admin": users.is_admin(user) and age is None,
+                "kid": age is not None,
+                "max_age": age,
+                "must_change_password": users.must_change_password(user),
+                "profile": users.profile_view(user, p),
+            }
+
+        def profiles_api(self, method, path, body):
+            """/api/profiles[/<id>[/select]]: the signed-in account's profiles."""
+            user, current = self.profile()
+            if not user:
+                return self.send_json({"error": "sign in required"}, 401)
+            req = self.json_body(body) if method != "GET" else {}
+            if req is None:
+                return self.send_json({"error": "bad request"}, 400)
+            parts = [unquote(x) for x in path.split("/")[3:] if x]
+            ps = users.profiles(user)
+            kid = users.profile_age(user, current) is not None
+            if not parts and method == "GET":
+                return self.send_json({
+                    "profiles": [users.profile_view(user, p) for p in ps],
+                    "current": current["id"],
+                    "max": users.MAX_PROFILES,
+                    # a kids profile can only pick one
+                    "can_manage": not kid,
+                })
+            if len(parts) == 2 and parts[1] == "select" and method == "POST":
+                p = users.find_profile(user, parts[0])
+                if not p:
+                    return self.send_json({"error": "no such profile"}, 404)
+                if p["id"] != current["id"] and not users.check_pin(p, req.get("pin")):
+                    time.sleep(1)  # slow down guessing
+                    return self.send_json(
+                        {"error": "wrong PIN" if req.get("pin") else "this profile needs its PIN", "pin_required": True},
+                        403,
+                    )
+                users.select_profile(self.token(), p["id"])
+                return self.send_json(self.me(user))
+            if kid:
+                return self.send_json({"error": "a kids profile can't change profiles"}, 403)
+
+            def fields(p, req):
+                """Apply name, max_age and pin from `req` to `p`; an error message, or None."""
+                if "name" in req:
+                    n = str(req["name"] or "").strip()[:32]
+                    if not n:
+                        return "a profile needs a name"
+                    p["name"] = n
+                if "max_age" in req:
+                    try:
+                        age = parse_age(req["max_age"])
+                    except (ValueError, OverflowError):
+                        return "max_age must be an age from 0 to 21"
+                    if age is None:
+                        p.pop("max_age", None)
+                    else:
+                        p["max_age"] = age
+                if "pin" in req:
+                    pin = req["pin"]
+                    if pin in (None, ""):
+                        p.pop("pin", None)
+                    elif not (isinstance(pin, str) and re.fullmatch(r"\d{4}", pin)):
+                        return "a PIN is 4 digits"
+                    else:
+                        p["pin"] = users.pin_hash(pin)
+                return None
+
+            def adults_left(ps):
+                return any(users.profile_age(user, p) is None for p in ps)
+
+            if not parts and method == "POST":
+                if len(ps) >= users.MAX_PROFILES:
+                    return self.send_json({"error": f"an account has at most {users.MAX_PROFILES} profiles"}, 422)
+                p = {"id": secrets.token_hex(4)}
+                err = fields(p, {"name": "", **req})
+                if err:
+                    return self.send_json({"error": err}, 422)
+                users.save_profiles(user, ps + [p])
+                log(f"{user} added the profile {p['name']}")
+                return self.send_json(users.profile_view(user, p), 201)
+            if len(parts) != 1:
+                return self.send_json({"error": "not found"}, 404)
+            p = users.find_profile(user, parts[0])
+            if not p:
+                return self.send_json({"error": "no such profile"}, 404)
+            if method == "PATCH":
+                changed = dict(p)
+                err = fields(changed, req)
+                if err:
+                    return self.send_json({"error": err}, 422)
+                after = [changed if x["id"] == p["id"] else x for x in ps]
+                if users.max_age(user) is None and not adults_left(after):
+                    return self.send_json({"error": "keep at least one profile without an age limit"}, 422)
+                users.save_profiles(user, after)
+                return self.send_json(users.profile_view(user, changed))
+            if method == "DELETE":
+                if p["id"] == "main":
+                    return self.send_json({"error": "the account's own profile can't be deleted"}, 422)
+                if p["id"] == current["id"]:
+                    return self.send_json({"error": "switch to another profile first"}, 422)
+                users.drop_profile(user, p["id"])
+                progress.forget(users.data_key(user, p["id"]))
+                lists.forget(users.data_key(user, p["id"]))
+                log(f"{user} deleted the profile {users.profile_view(user, p)['name']}")
+                return self.send_json({})
+            return self.send_json({"error": "method not allowed"}, 405)
 
         def is_bot(self):
             t = self.token()
@@ -1776,6 +2065,8 @@ def make_handler(
                 return self.send_json({"error": "sign in required"}, 401)
             if not users.is_admin(user):
                 return self.send_json({"error": "admins only"}, 403)
+            if self.kid_age() is not None:
+                return self.send_json({"error": "switch to a profile without an age limit"}, 403)
             if method == "PUT" and parts_of(path) != ["moving"]:
                 req = {}  # an image upload
             else:
@@ -1971,7 +2262,15 @@ def make_handler(
                 if users.find(name):
                     return self.send_json({"error": f"{users.find(name)} already exists"}, 409)
                 display = str(req.get("display_name") or "").strip()[:64] or None
-                users.add(name, password, bool(req.get("admin")), display)
+                try:
+                    age = parse_age(req.get("max_age"))
+                except (ValueError, OverflowError):
+                    return self.send_json({"error": "max_age must be an age from 0 to 21"}, 422)
+                if age is not None and req.get("admin"):
+                    return self.send_json({"error": "a kids account can't be an admin"}, 422)
+                users.add(name, password, bool(req.get("admin")), display, age)
+                if age is not None:
+                    log(f"kids account {name} (age {age}) created by {user}")
                 return self.send_json({"name": name}, 201)
             if len(parts) < 2 or parts[0] != "users":
                 return self.send_json({"error": "not found"}, 404)
@@ -1985,6 +2284,19 @@ def make_handler(
             if parts[2:]:
                 return self.send_json({"error": "not found"}, 404)
             if method == "PATCH":
+                age = users.max_age(name)
+                if "max_age" in req:
+                    try:
+                        age = parse_age(req["max_age"])
+                    except (ValueError, OverflowError):
+                        return self.send_json({"error": "max_age must be an age from 0 to 21"}, 422)
+                admin = bool(req["admin"]) if "admin" in req else users.is_admin(name)
+                if age is not None and admin:
+                    return self.send_json({"error": "a kids account can't be an admin"}, 422)
+                if "max_age" in req:
+                    users.set_max_age(name, age)
+                    what = f"kids account, age {age}" if age is not None else "no longer a kids account"
+                    log(f"{name}: {what}, by {user}")
                 if "admin" in req:
                     if not req["admin"] and last_admin:
                         return self.send_json(
@@ -2005,8 +2317,8 @@ def make_handler(
                         {"error": "can't delete the only admin"}, 422
                     )
                 users.delete(name)
-                progress.forget(name)
-                lists.forget(name)
+                progress.forget(name, profiles=True)
+                lists.forget(name, profiles=True)
                 return self.send_json({})
             return self.send_json({"error": "method not allowed"}, 405)
 
@@ -2020,6 +2332,8 @@ def make_handler(
             path = urlparse(self.path).path
             if path.startswith("/api/admin/"):
                 return self.admin("PATCH", path, self.body())
+            if path.startswith("/api/profiles/"):
+                return self.profiles_api("PATCH", path, self.body())
             if path.startswith("/api/requests/"):
                 return self.requests_api("PATCH", path, self.body())
             self.send_json({"error": "not found"}, 404)
@@ -2028,6 +2342,8 @@ def make_handler(
             path = urlparse(self.path).path
             if path.startswith("/api/admin/"):
                 return self.admin("DELETE", path, self.body())
+            if path.startswith("/api/profiles/"):
+                return self.profiles_api("DELETE", path, self.body())
             if path.startswith("/api/sessions/"):
                 self.body()
                 user = self.user()
@@ -2046,6 +2362,8 @@ def make_handler(
                 return self.admin("POST", path, body)
             if path == "/api/requests" or path.startswith("/api/requests/"):
                 return self.requests_api("POST", path, body)
+            if path == "/api/profiles" or path.startswith("/api/profiles/"):
+                return self.profiles_api("POST", path, body)
             if path == "/api/login":
                 try:
                     req = json.loads(body)
@@ -2061,14 +2379,7 @@ def make_handler(
                     time.sleep(1)  # slow down guessing
                     return self.send_json({"error": "wrong username or password"}, 401)
                 user = users.find(str(req["username"]))
-                return self.send_json(
-                    {
-                        "token": token,
-                        "name": user,
-                        "admin": users.is_admin(user),
-                        "must_change_password": users.must_change_password(user),
-                    }
-                )
+                return self.send_json({"token": token, **self.me(user, token)})
             if path == "/api/logout":
                 users.logout(self.token())
                 return self.send_json({})
@@ -2076,6 +2387,8 @@ def make_handler(
                 user = self.user()
                 if not user:
                     return self.send_json({"error": "sign in required"}, 401)
+                if self.kid_age() is not None and users.max_age(user) is None:
+                    return self.send_json({"error": "switch to a profile without an age limit"}, 403)
                 try:
                     req = json.loads(body)
                     current, new = str(req["current_password"]), str(req["password"])
@@ -2090,7 +2403,7 @@ def make_handler(
                 log(f"{user} changed their password")
                 return self.send_json({})
             if path == "/api/progress":
-                user = self.user()
+                user, key = self.who()
                 if not user:
                     return self.send_json({"error": "sign in required"}, 401)
                 try:
@@ -2106,10 +2419,10 @@ def make_handler(
                 if id not in library_ids(lib, kind):
                     return self.send_json({"error": "not found"}, 404)
                 return self.send_json(
-                    progress.record(user, kind, id, position, duration)
+                    progress.record(key, kind, id, position, duration)
                 )
             if path in ("/api/mylist", "/api/hidden"):
-                user = self.user()
+                user, who = self.who()
                 if not user:
                     return self.send_json({"error": "sign in required"}, 401)
                 req = self.json_body(body)
@@ -2117,10 +2430,10 @@ def make_handler(
                 if not key or (path == "/api/hidden" and key.startswith("addon:")):
                     return self.send_json({"error": "bad request"}, 422)
                 if path == "/api/hidden":
-                    return self.send_json(lists.hide(user, key))
+                    return self.send_json(lists.hide(who, key))
                 if not isinstance(req.get("on"), bool):
                     return self.send_json({"error": "bad request"}, 422)
-                return self.send_json(lists.set_mylist(user, key, req["on"]))
+                return self.send_json(lists.set_mylist(who, key, req["on"]))
             self.send_json({"error": "not found"}, 404)
 
         def do_HEAD(self):
@@ -2137,22 +2450,20 @@ def make_handler(
             if not self.authorized():
                 return self.send_json({"error": "sign in required"}, 401)
             if path == "/api/library":
-                return self.send_json(lib.get())
+                age = self.kid_age()
+                return self.send_json(lib.get() if age is None else for_kid(lib.get(), age))
             if path == "/api/me":
                 user = self.user()
                 if not user:
                     return self.send_json({"error": "sign in required"}, 401)
-                return self.send_json(
-                    {
-                        "name": user,
-                        "admin": users.is_admin(user),
-                        "must_change_password": users.must_change_password(user),
-                    }
-                )
+                return self.send_json(self.me(user))
             if path.startswith("/api/admin/"):
                 return self.admin("GET", path, b"")
+            if path == "/api/profiles":
+                return self.profiles_api("GET", path, b"")
             if path == "/api/addons":
-                return self.send_json(addons.items)
+                # addon catalogs carry no ratings to go by
+                return self.send_json([] if self.kid_age() is not None else addons.items)
             if path == "/api/layout":
                 return self.send_json(layout.data)
             if path == "/api/sessions":
@@ -2161,31 +2472,43 @@ def make_handler(
                     return self.send_json({"error": "sign in required"}, 401)
                 return self.send_json(users.sessions(user, self.token()))
             if path == "/api/progress":
-                user = self.user()
+                user, key = self.who()
                 if not user:
                     return self.send_json({"error": "sign in required"}, 401)
-                return self.send_json(progress.list(user))
+                return self.send_json(progress.list(key))
             if path == "/api/watchers":
                 user = self.user()
                 if not user:
                     return self.send_json({"error": "sign in required"}, 401)
-                return self.send_json(viewed(progress, users, lib, user))
+                seen = viewed(progress, users, lib, {user, self.who()[1]})
+                age = self.kid_age()
+                if age is not None:
+                    data = for_kid(lib.get(), age)
+                    ok = {("movie", m["id"]) for m in data["movies"]}
+                    ok |= {("series", s["id"]) for s in data["series"]}
+                    seen = [t for t in seen if (t["type"], t["id"]) in ok]
+                return self.send_json(seen)
             m = re.fullmatch(r"/api/watchers/(movie|series)/([^/]+)", path)
             if m:
                 user = self.user()
                 if not user:
                     return self.send_json({"error": "sign in required"}, 401)
-                found = watchers(progress, users, lib, m[1], unquote(m[2]), user)
+                age = self.kid_age()
+                if age is not None:
+                    data = for_kid(lib.get(), age)
+                    if unquote(m[2]) not in {i["id"] for i in data["movies" if m[1] == "movie" else "series"]}:
+                        return self.send_json({"error": "not found"}, 404)
+                found = watchers(progress, users, lib, m[1], unquote(m[2]), {user, self.who()[1]})
                 if found is None:
                     return self.send_json({"error": "not found"}, 404)
                 return self.send_json(found)
             if path in ("/api/mylist", "/api/hidden"):
-                user = self.user()
+                user, who = self.who()
                 if not user:
                     return self.send_json({"error": "sign in required"}, 401)
                 if path == "/api/mylist":
-                    return self.send_json(lists.mylist(user))
-                return self.send_json(lists.hidden(user))
+                    return self.send_json(lists.mylist(who))
+                return self.send_json(lists.hidden(who))
             for prefix in ("/media/", "/art/"):
                 if path.startswith(prefix):
                     f = lib.resolve(unquote(path[len(prefix) :]))
@@ -2193,6 +2516,9 @@ def make_handler(
                         return self.send_json(
                             {"error": "Unavailable — this title is being moved. Try again later."}, 503
                         )
+                    age = self.kid_age() if prefix == "/media/" else None
+                    if f and f.is_file() and age is not None and lib.rel(f) in kid_blocked(lib.get(), age):
+                        return self.send_json({"error": "Not available on a kids account"}, 403)
                     if f and f.is_file():
                         return self.send_file(f, head)
             self.send_json({"error": "not found"}, 404)
@@ -2261,6 +2587,10 @@ def main():
         "--admin", action="store_true", help="with --add-user: the user may manage the server from the app"
     )
     ap.add_argument(
+        "--kid", type=int, metavar="AGE",
+        help="with --add-user: a kids account, which only sees titles rated for this age",
+    )
+    ap.add_argument(
         "--omdb-key",
         default=os.environ.get("OMDB_API_KEY"),
         help="OMDb API key, for fetching details from IMDb on the Admin page (or OMDB_API_KEY)",
@@ -2283,8 +2613,10 @@ def main():
         pw = getpass.getpass(f"Password for {a.add_user}: ")
         if pw != getpass.getpass("Again: "):
             raise SystemExit("passwords don't match")
-        users.add(a.add_user, pw, a.admin)
-        role = "admin" if a.admin else "user"
+        if a.kid is not None and (a.admin or not 0 <= a.kid <= 21):
+            raise SystemExit("--kid takes an age from 0 to 21 and can't go with --admin")
+        users.add(a.add_user, pw, a.admin, max_age=a.kid)
+        role = "admin" if a.admin else f"kids account, age {a.kid}" if a.kid is not None else "user"
         print(f"User {a.add_user} saved ({role}). Sign-in is now required.")
         return
     name = a.name or f"{os.uname().nodename} media"

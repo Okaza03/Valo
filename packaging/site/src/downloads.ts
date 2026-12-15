@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { fetchAssets, fileName, release, RELEASES, type Asset } from "./release"
 
-export type PlatformId = "windows" | "linux" | "android"
+export type PlatformId = "windows" | "linux" | "macos" | "android"
 
 export type FileEntry = {
   id: string
@@ -96,6 +96,29 @@ export const platforms: Platform[] = [
     ],
   },
   {
+    id: "macos",
+    name: "macOS",
+    blurb: "macOS 11 and newer. Experimental: the Mac app is new and less tested, so expect some errors.",
+    files: [
+      {
+        id: "mac-arm",
+        pattern: "valo-{tag}-macos-aarch64-experimental.dmg",
+        title: "Mac with Apple silicon",
+        detail: "M1 and newer: open the .dmg and drag Valo to Applications",
+        arch: "ARM64",
+        badges: ["Experimental"],
+      },
+      {
+        id: "mac-x64",
+        pattern: "valo-{tag}-macos-x86_64-experimental.dmg",
+        title: "Mac with Intel",
+        detail: "Intel Macs: open the .dmg and drag Valo to Applications",
+        arch: "x64",
+        badges: ["Experimental"],
+      },
+    ],
+  },
+  {
     id: "android",
     name: "Android",
     blurb: "Android TV, Google TV, phones and tablets. Both apps update themselves.",
@@ -159,7 +182,8 @@ export function useDetected(): Detected | null {
         const arm = await isArm()
         r = { kind: "file", platform: "windows", fileId: arm ? "win-arm" : "win-x64", label: arm ? "Windows on ARM" : "Windows" }
       } else if (/Mac OS X|Macintosh/i.test(ua)) {
-        r = { kind: "unsupported", label: "macOS" }
+        // browsers report Intel on Apple silicon too, and most Macs in use now are Apple silicon
+        r = { kind: "file", platform: "macos", fileId: "mac-arm", label: "macOS (experimental)" }
       } else if (/Linux|X11|CrOS/i.test(ua)) {
         r = { kind: "flatpak", label: "Linux" }
       } else {

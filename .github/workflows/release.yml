@@ -36,6 +36,46 @@ jobs:
             target/dist/*.zip
             target/dist/*-setup.exe
 
+  # Experimental (the app says so on start): a failure here doesn't hold up
+  # the release, which then just has no .dmg. Same steps as macos.yml.
+  macos:
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            runner: macos-15
+          - arch: x86_64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"   # keep in step with MACOS_MIN in xtask
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: System deps
+        run: brew install nasm pkg-config meson ninja librsvg
+
+      - name: Rust
+        run: rustup update stable --no-self-update
+
+      # static, so the app needs no libdav1d.dylib
+      - name: Static dav1d
+        run: |
+          git clone --depth 1 --branch 1.5.4 https://code.videolan.org/videolan/dav1d.git "$RUNNER_TEMP/dav1d-src"
+          cd "$RUNNER_TEMP/dav1d-src"
+          meson setup build --buildtype=release --default-library=static             --prefix="$RUNNER_TEMP/dav1d" --libdir=lib -Denable_tools=false -Denable_tests=false
+          ninja -C build install
+          echo "PKG_CONFIG_PATH=$RUNNER_TEMP/dav1d/lib/pkgconfig" >> "$GITHUB_ENV"
+
+      - run: cargo xtask dmg
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-${{ matrix.arch }}
+          path: target/dist/*.dmg
+
   android:
     runs-on: ubuntu-24.04
     steps:
@@ -74,7 +114,7 @@ jobs:
           path: target/dist/*.apk
 
   linux:
-    needs: [windows, android]        # so SHA256SUMS.txt covers the Windows and Android files
+    needs: [windows, android, macos] # so SHA256SUMS.txt covers the Windows, Android and Mac files
     runs-on: ubuntu-24.04
     container: ubuntu:22.04          # glibc 2.35 -> runs on Debian 12, Mint 21+
     env:
@@ -174,12 +214,12 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          pattern: "{windows-*,android}"
+          pattern: "{windows-*,android,macos-*}"
           merge-multiple: true
           path: target/dist
 
       - run: |
-          sha256sum target/dist/*.tar.gz target/dist/*.AppImage target/debian/*.deb target/dist/*.zip target/dist/*-setup.exe target/dist/*.apk > SHA256SUMS.txt
+          sha256sum target/dist/*.tar.gz target/dist/*.AppImage target/debian/*.deb target/dist/*.zip target/dist/*-setup.exe target/dist/*.apk             $(ls target/dist/*.dmg 2>/dev/null) > SHA256SUMS.txt
 
       # notes.md, with this version's changesets (its CHANGELOG.md entry, which
       # `npx @changesets/cli version` wrote) under "Changesets", before Downloads
@@ -207,6 +247,7 @@ jobs:
             target/dist/*.zip
             target/dist/*-setup.exe
             target/dist/*.apk
+            target/dist/*.dmg
             SHA256SUMS.txt
 
       # the Flatpak job packages this exact binary

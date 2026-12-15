@@ -24,6 +24,15 @@ mod util;
 
 use std::path::PathBuf;
 
+/// A test build ("Valo Test", built with VALO_TEST=1, `cargo xtask installer
+/// --test`) installs next to Valo: its own settings and cache, and it never
+/// updates itself into the real Valo.
+pub const TEST: bool = option_env!("VALO_TEST").is_some();
+/// What the window and the installer call the app.
+pub const APP_NAME: &str = if TEST { "Valo Test" } else { "Valo" };
+/// The settings and cache folders' name.
+pub const DATA_DIR: &str = if TEST { "valo-test" } else { "valo" };
+
 fn main() {
     // video files on the command line play right away
     let paths: Vec<PathBuf> = std::env::args_os()

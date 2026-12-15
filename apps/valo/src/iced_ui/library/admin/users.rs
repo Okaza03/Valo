@@ -35,6 +35,14 @@ pub enum Msg {
     NewPass(String),
     NewAdmin(bool),
     NewMustChange(bool),
+    NewKid(bool),
+    NewAge(u32),
+    /// Start changing a kids account's age limit, or stop.
+    EditAge(Option<String>),
+    EditAgeTo(u32),
+    SaveAge,
+    /// Make them a normal account again.
+    RemoveAge(String),
     Add,
     SaveName,
     SavePassword,
@@ -64,12 +72,23 @@ pub struct State {
     new_admin: bool,
     /// Ask them for a new password when they first sign in.
     new_must_change: bool,
+    /// A kids account: they only see titles rated for `new_age`.
+    new_kid: bool,
+    new_age: u32,
+    /// The kids account whose age limit is being changed, and to what.
+    age: Option<(String, u32)>,
 }
+
+/// The age limits offered for a kids account.
+const AGES: [u32; 8] = [3, 7, 10, 12, 13, 15, 16, 18];
+/// Picked until the admin chooses another.
+const DEFAULT_AGE: u32 = 7;
 
 /// A change to a user, run in the background.
 enum Req {
-    /// Name, password, admin, display name, must change password.
-    Add(String, String, bool, String, bool),
+    /// Name, password, admin, display name, must change password, kids age limit.
+    Add(String, String, bool, String, bool, Option<u32>),
+    MaxAge(String, Option<u32>),
     Rename(String, String),
     SetAdmin(String, bool),
     Password(String, String),
@@ -81,8 +100,8 @@ enum Req {
 impl Req {
     fn run(self, c: &Client) -> Result<Done> {
         Ok(Done::msg(match self {
-            Req::Add(name, pass, admin, display, must_change) => {
-                c.admin_add_user(&name, &pass, admin, Some(&display))?;
+            Req::Add(name, pass, admin, display, must_change, age) => {
+                c.admin_add_user(&name, &pass, admin, Some(&display), age)?;
                 if !must_change {
                     return Ok(Done::msg(format!("Added {name}.")));
                 }
@@ -112,6 +131,13 @@ impl Req {
                     Some(&body),
                 )?;
                 format!("{name} is now shown as {}.", display.trim())
+            }
+            Req::MaxAge(name, age) => {
+                c.admin_set_max_age(&name, age)?;
+                match age {
+                    Some(a) => format!("{name} now sees titles rated for age {a} and younger."),
+                    None => format!("{name} is no longer a kids account."),
+                }
             }
             Req::SetAdmin(name, admin) => {
                 c.admin_update_user(&name, None, Some(admin))?;
@@ -173,6 +199,15 @@ impl State {
         self.list.data.as_ref().map(Vec::len)
     }
 
+    /// The age picked for a new kids account.
+    fn new_age(&self) -> u32 {
+        if AGES.contains(&self.new_age) {
+            self.new_age
+        } else {
+            DEFAULT_AGE
+        }
+    }
+
     /// Keep the list loaded, whichever section is open.
     pub fn work(&mut self, client: &Client, login: &mut bool) {
         if self.list.poll(login) {
@@ -217,20 +252,54 @@ impl State {
             Msg::NewPass(s) => self.new_pass = s,
             Msg::NewAdmin(v) => self.new_admin = v,
             Msg::NewMustChange(v) => self.new_must_change = v,
+            Msg::NewKid(v) => {
+                // a kids account can't manage the server
+                self.new_kid = v;
+                if v {
+                    self.new_admin = false;
+                }
+            }
+            Msg::NewAge(a) => self.new_age = a,
+            Msg::EditAge(n) => {
+                self.age = n.map(|n| {
+                    let a = self
+                        .list()
+                        .iter()
+                        .find(|u| u.name == n)
+                        .and_then(|u| u.max_age)
+                        .unwrap_or(DEFAULT_AGE);
+                    (n, a)
+                });
+            }
+            Msg::EditAgeTo(a) => {
+                if let Some((_, age)) = self.age.as_mut() {
+                    *age = a;
+                }
+            }
+            Msg::SaveAge => {
+                if let Some((n, a)) = self.age.take() {
+                    return run(Req::MaxAge(n, Some(a)));
+                }
+            }
+            Msg::RemoveAge(n) => return run(Req::MaxAge(n, None)),
             Msg::Add => {
                 if self.new_name.trim().is_empty() || self.new_pass.is_empty() {
                     return Out::None;
                 }
+                let age = self.new_kid.then(|| self.new_age());
                 let r = Req::Add(
                     self.new_name.trim().to_owned(),
                     std::mem::take(&mut self.new_pass),
-                    self.new_admin,
+                    self.new_admin && age.is_none(),
                     std::mem::take(&mut self.new_display),
                     self.new_must_change,
+                    age,
                 );
                 self.new_name.clear();
                 self.new_admin = false;
                 self.new_must_change = false;
+                self.new_kid = false;
+                self.new_age = DEFAULT_AGE;
                 return run(r);
             }
             Msg::SaveName => {
@@ -308,7 +377,7 @@ impl State {
             }
             f
         };
-        let add = panel(column![
+        let mut add = column![
             caps("Add a user", c(TEAL())),
             gap(10.0),
             ui::label("Username", 11.0),
@@ -325,7 +394,9 @@ impl State {
             gap(4.0),
             checkbox(self.new_admin)
                 .label("Admin (can manage the server)")
-                .on_toggle(|v| LMsg::Admin(AMsg::Users(Msg::NewAdmin(v))))
+                .on_toggle_maybe(
+                    (!self.new_kid).then_some(|v| LMsg::Admin(AMsg::Users(Msg::NewAdmin(v))))
+                )
                 .size(16)
                 .text_size(14.5),
             gap(4.0),
@@ -334,9 +405,26 @@ impl State {
                 .on_toggle(|v| LMsg::Admin(AMsg::Users(Msg::NewMustChange(v))))
                 .size(16)
                 .text_size(14.5),
-            gap(10.0),
-            ui::button_wide(Btn::Primary, "Add user", 38.0, ok.then(|| send(Msg::Add))),
-        ]);
+            gap(4.0),
+            checkbox(self.new_kid)
+                .label("Kids account (only sees titles rated for their age)")
+                .on_toggle(|v| LMsg::Admin(AMsg::Users(Msg::NewKid(v))))
+                .size(16)
+                .text_size(14.5),
+        ];
+        if self.new_kid {
+            add = add
+                .push(gap(8.0))
+                .push(ui::label("Age limit", 11.0))
+                .push(space().height(8))
+                .push(age_picker(self.new_age(), busy, |a| send(Msg::NewAge(a))));
+        }
+        let add = panel(add.push(gap(10.0)).push(ui::button_wide(
+            Btn::Primary,
+            "Add user",
+            38.0,
+            ok.then(|| send(Msg::Add)),
+        )));
         let side = container(add).width(rw);
         let body: Element<'a, LMsg> = if narrow {
             column![main, gap(24.0), side].into()
@@ -407,6 +495,15 @@ impl State {
                 )),
             ),
         ];
+        if u.kid {
+            items.push(("Change age limit", send(Msg::EditAge(Some(u.name.clone())))));
+            items.push(("Not a kids account", send(Msg::RemoveAge(u.name.clone()))));
+        } else if !u.admin {
+            items.push((
+                "Make a kids account…",
+                send(Msg::EditAge(Some(u.name.clone()))),
+            ));
+        }
         // your own sessions or account: you'd lock yourself out
         if !you {
             items.push(("Sign out on all devices", send(Msg::Logout(u.name.clone()))));
@@ -416,7 +513,16 @@ impl State {
             ));
         }
         let mut actions = row![].spacing(8).align_y(Vertical::Center);
-        if !you {
+        if u.kid {
+            // a kids account can't be an admin; its limit is what's changed most
+            let label = format!("Age {}", u.max_age.unwrap_or(DEFAULT_AGE));
+            actions = actions.push(ui::button_with(
+                Btn::Small,
+                &label,
+                None,
+                (!busy).then(|| send(Msg::EditAge(Some(u.name.clone())))),
+            ));
+        } else if !you {
             let label = if u.admin {
                 "Remove admin"
             } else {
@@ -459,6 +565,31 @@ impl State {
                             None,
                             Some(send(Msg::ConfirmDelete(None)))
                         ),
+                    ]
+                    .spacing(10),
+                );
+        }
+        if let Some((_, age)) = self.age.as_ref().filter(|(n, _)| *n == u.name) {
+            body = body
+                .push(gap(10.0))
+                .push(ui::label("Age limit", 11.0))
+                .push(
+                    text("They only see movies and series rated for this age or younger. Unrated titles and addons are hidden.")
+                        .size(12)
+                        .color(style::MUTED()),
+                )
+                .push(space().height(8))
+                .push(age_picker(*age, busy, |a| send(Msg::EditAgeTo(a))))
+                .push(gap(6.0))
+                .push(
+                    row![
+                        ui::button_with(
+                            Btn::Primary,
+                            "Save age limit",
+                            None,
+                            (!busy).then(|| send(Msg::SaveAge))
+                        ),
+                        ui::button_with(Btn::Small, "Cancel", None, Some(send(Msg::EditAge(None)))),
                     ]
                     .spacing(10),
                 );
@@ -530,9 +661,35 @@ impl State {
     }
 }
 
-/// "Admin", "2 devices", "active 3 days ago".
+/// One button per age in `AGES`, the picked one solid.
+fn age_picker<'a>(picked: u32, busy: bool, on: impl Fn(u32) -> LMsg) -> Element<'a, LMsg> {
+    let mut r = row![].spacing(6);
+    for a in AGES {
+        let kind = if a == picked {
+            Btn::Primary
+        } else {
+            Btn::Small
+        };
+        r = r.push(ui::button_with(
+            kind,
+            &format!("{a}"),
+            None,
+            (!busy).then(|| on(a)),
+        ));
+    }
+    r.wrap().into()
+}
+
+/// "Admin", "Kids · age 7", "2 devices", "active 3 days ago".
 fn user_line(u: &AdminUser) -> String {
-    let mut parts = vec![if u.admin { "Admin" } else { "User" }.to_owned()];
+    let mut parts = vec![match (u.admin, u.kid) {
+        (true, _) => "Admin".to_owned(),
+        (_, true) => match u.max_age {
+            Some(a) => format!("Kids · age {a}"),
+            None => "Kids".to_owned(),
+        },
+        _ => "User".to_owned(),
+    }];
     match u.sessions {
         Some(1) => parts.push("1 device".into()),
         Some(n) => parts.push(format!("{n} devices")),

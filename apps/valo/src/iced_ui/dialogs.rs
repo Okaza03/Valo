@@ -366,10 +366,16 @@ fn ext_link<'a>(t: &str, url: String) -> Element<'a, Msg> {
 // ------------------------------------------------------------- Settings
 
 pub fn settings<'a>(cfg: &Config, conn: Option<&Conn>, system_light: bool) -> Element<'a, Msg> {
-    let mut col: Column<'a, Msg> = column![header(
-        "Settings",
+    let sub = if MAC_EXPERIMENTAL {
+        concat!(
+            "Valo ",
+            env!("CARGO_PKG_VERSION"),
+            "  ·  experimental Mac build"
+        )
+    } else {
         concat!("Valo ", env!("CARGO_PKG_VERSION"))
-    )];
+    };
+    let mut col: Column<'a, Msg> = column![header("Settings", sub)];
 
     col = col.push(section("Server"));
     match conn {
@@ -835,6 +841,32 @@ pub fn whats_new<'a>(seen: &str) -> Element<'a, Msg> {
     ))
     .push(space().height(18))
     .push(wide(Kind::Primary, "Got it", 40.0, Msg::Close))
+    .into()
+}
+
+/// The Mac app is new and little tested: it says so at start (once per
+/// version, see `mac_experimental`) and in Settings.
+pub const MAC_EXPERIMENTAL: bool = cfg!(target_os = "macos");
+
+/// Shown on macOS until acknowledged, again after each update: this build
+/// is experimental, so things may break.
+pub fn mac_experimental<'a>() -> Element<'a, Msg> {
+    column![
+        header("Valo for Mac is experimental", &format!("Valo {VERSION}  ·  macOS")),
+        space().height(6),
+        para(
+            "The Mac app is new and hasn't been tested as much as the Windows, Linux              and Android apps, so you may run into errors: videos that don't play or              stutter, hardware decoding, fullscreen, sound or updates not working right,              or the app closing unexpectedly."
+        ),
+        para(
+            "If something goes wrong, please report it with your Mac model and macOS              version. Updates aren't installed from the app yet: download the new .dmg              from the release page."
+        ),
+        ext_link(
+            "Report a problem",
+            "https://github.com/Okaza03/Valo/issues/new?template=bug_report.yml".to_owned(),
+        ),
+        space().height(18),
+        wide(Kind::Primary, "I understand", 40.0, Msg::Close),
+    ]
     .into()
 }
 

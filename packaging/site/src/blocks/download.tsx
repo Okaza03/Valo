@@ -110,7 +110,7 @@ function Recommended({ rel, detected, onOthers }: { rel: ReleaseInfo; detected: 
             <>
               <h3 className="font-display text-3xl sm:text-4xl">No {detected.label} build yet</h3>
               <p className="mt-1 text-muted-foreground">
-                Valo runs on Windows, Linux, Android TV and Android phones. Pick one below, or watch the{" "}
+                Valo runs on Windows, Linux, macOS (experimental), Android TV and Android phones. Pick one below, or watch the{" "}
                 <a className="text-primary underline-offset-4 hover:underline" href={RELEASES}>
                   releases
                 </a>{" "}
@@ -206,6 +206,23 @@ function WindowsNotes() {
     <p className="flex gap-2 rounded-xl border border-border bg-muted/30 p-4 text-sm text-muted-foreground">
       <InfoIcon className="mt-0.5 size-4 shrink-0" />
       Windows SmartScreen may warn the first time, because Valo isn't code-signed: choose More info, then Run anyway.
+    </p>
+  )
+}
+
+function MacNotes() {
+  return (
+    <p className="flex gap-2 rounded-xl border border-amber-500/40 bg-amber-500/[0.08] p-4 text-sm text-muted-foreground">
+      <InfoIcon className="mt-0.5 size-4 shrink-0 text-amber-500" />
+      <span>
+        <strong className="text-foreground">Experimental.</strong> The Mac app is new and hasn't been tested as much as the others, so some things may
+        not work yet, and it doesn't update itself. Valo isn't notarized by Apple: the first time, Control-click Valo in Applications and choose
+        Open, or allow it under System Settings › Privacy &amp; Security. Please{" "}
+        <a className="text-primary underline-offset-4 hover:underline" href="https://github.com/Okaza03/Valo/issues/new?template=bug_report.yml">
+          report what goes wrong
+        </a>
+        .
+      </span>
     </p>
   )
 }
@@ -371,6 +388,7 @@ export function Download({ rel }: { rel: ReleaseInfo }) {
                     ))}
                   </div>
                   {p.id === "windows" && <WindowsNotes />}
+                  {p.id === "macos" && <MacNotes />}
                   {p.id === "android" && <AndroidSteps />}
                 </motion.div>
               </TabsContent>
