@@ -54,6 +54,8 @@ Who the bearer token belongs to: `{"name": "user", "admin": true}`. A remembered
 
 Add `"must_change_password": true` when an admin asked the user for a new password ([`PATCH /api/admin/users/<name>`](admin.md#patch-apiadminusersname)). The app asks on every start until it's `false` again.
 
+On a server with [profiles](profiles.md), add `"profile"`: the profile the token is on. `admin`, `kid` and `max_age` then describe that profile, so a kids profile on an admin's account reports `"admin": false`.
+
 ## `POST /api/password`: optional
 
 The signed-in user changes their own password: `{"current_password": "…", "password": "…"}`. Answer `200` and clear `must_change_password`. Keep the token this request came with and end the user's other sessions. A wrong `current_password` gets `403`, an empty `password` `422` with `{"error": "…"}` (shown to the user). Without this endpoint, the app says the server can't change passwords from the app.

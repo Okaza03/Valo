@@ -3,6 +3,9 @@
 ;
 ; Installs per user by default (no admin prompt), so the app can update itself
 ; by running the next installer with /SILENT.
+;
+; /DTest=1 (`cargo xtask installer --test`) makes "Valo Test": its own AppId,
+; folder and Start menu entry, so it installs next to Valo, and no "Open with".
 
 #ifndef AppVersion
   #error Pass /DAppVersion=X.Y.Z
@@ -17,18 +20,28 @@
   #define WinArch "x64compatible"
 #endif
 
+#ifdef Test
+  #define Name "Valo Test"
+#else
+  #define Name "Valo"
+#endif
+
 [Setup]
-; never change the AppId: Windows uses it to find the existing install
+; never change the AppIds: Windows uses them to find the existing install
+#ifdef Test
+AppId={{6F1D0B7A-3C52-4E8B-9A41-2D7E5C9B3F10}
+#else
 AppId={{28C9BC2E-0255-4319-839A-77B2A0EB595F}
-AppName=Valo
+#endif
+AppName={#Name}
 AppVersion={#AppVersion}
-AppVerName=Valo {#AppVersion}
+AppVerName={#Name} {#AppVersion}
 AppPublisher=Okaza03
 AppPublisherURL=https://github.com/Okaza03/Valo
 AppSupportURL=https://github.com/Okaza03/Valo/issues
 AppUpdatesURL=https://github.com/Okaza03/Valo/releases
-DefaultDirName={autopf}\Valo
-DefaultGroupName=Valo
+DefaultDirName={autopf}\{#Name}
+DefaultGroupName={#Name}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
@@ -52,9 +65,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 
 [Icons]
-Name: "{autoprograms}\Valo"; Filename: "{app}\valo.exe"
-Name: "{autodesktop}\Valo"; Filename: "{app}\valo.exe"; Tasks: desktopicon
+Name: "{autoprograms}\{#Name}"; Filename: "{app}\valo.exe"
+Name: "{autodesktop}\{#Name}"; Filename: "{app}\valo.exe"; Tasks: desktopicon
 
+; the test build leaves "Open with" to the real Valo (both are valo.exe)
+#ifndef Test
 [Registry]
 ; "Open with > Valo" for videos, without taking over the default player
 Root: HKA; Subkey: "Software\Classes\Valo.Video"; ValueType: string; ValueData: "Video"; Flags: uninsdeletekey
@@ -88,7 +103,8 @@ Root: HKA; Subkey: "Software\Classes\Applications\valo.exe\SupportedTypes"; Valu
 Root: HKA; Subkey: "Software\Classes\Applications\valo.exe\SupportedTypes"; ValueType: string; ValueName: ".ogv"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\Applications\valo.exe\SupportedTypes"; ValueType: string; ValueName: ".ts"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\Applications\valo.exe\SupportedTypes"; ValueType: string; ValueName: ".3gp"; ValueData: ""
+#endif
 
 [Run]
 ; also runs after a silent self-update, which is what restarts the app
-Filename: "{app}\valo.exe"; Description: "{cm:LaunchProgram,Valo}"; Flags: nowait postinstall
+Filename: "{app}\valo.exe"; Description: "{cm:LaunchProgram,{#Name}}"; Flags: nowait postinstall

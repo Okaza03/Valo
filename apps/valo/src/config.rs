@@ -21,7 +21,7 @@ fn config_home() -> Option<PathBuf> {
 }
 
 fn dir() -> Option<PathBuf> {
-    Some(config_home()?.join("valo"))
+    Some(config_home()?.join(crate::DATA_DIR))
 }
 
 fn load<T: DeserializeOwned + Default>(name: &str) -> T {
@@ -105,6 +105,9 @@ pub struct Config {
     pub app_menu: bool,
     /// The last version whose "What's new" was shown; empty before 0.7.0.
     pub seen_version: String,
+    /// The last version whose "the Mac app is experimental" notice was
+    /// acknowledged (macOS only; see `dialogs::mac_experimental`).
+    pub mac_notice_version: String,
     /// Show what's playing on the user's Discord profile.
     pub discord_presence: bool,
     /// The window as it was last closed; `None` until then.
@@ -137,6 +140,7 @@ impl Default for Config {
             ui_scale: 1.0,
             app_menu: true,
             seen_version: String::new(),
+            mac_notice_version: String::new(),
             discord_presence: true,
             window: None,
             theme: Default::default(),

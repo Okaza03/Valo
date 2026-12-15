@@ -227,7 +227,7 @@ private fun FilmGrid(model: AppModel, lib: Library, f: io.github.okaza03.valo.Fi
 fun ProfileScreen(model: AppModel, lib: Library) {
     val c = model.client ?: return
     val signedIn = c.token != null
-    val name = model.prefs.user?.takeIf { signedIn } ?: "Guest"
+    val name = model.shownName?.takeIf { signedIn } ?: "Guest"
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         first.focusSoon()
@@ -256,7 +256,12 @@ fun ProfileScreen(model: AppModel, lib: Library) {
                         Spacer(Modifier.height(14.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             if (signedIn) {
-                                TvButton("Sign out", model::signOut, Modifier.focusRequester(first))
+                                if (model.profile != null) {
+                                    TvButton("Switch profile", model::switchProfile, Modifier.focusRequester(first))
+                                    TvButton("Sign out", model::signOut)
+                                } else {
+                                    TvButton("Sign out", model::signOut, Modifier.focusRequester(first))
+                                }
                                 TvButton("Change server", model::changeServer)
                             } else {
                                 TvButton("Change server", model::changeServer, Modifier.focusRequester(first))

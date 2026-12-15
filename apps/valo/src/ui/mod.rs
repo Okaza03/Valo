@@ -23,6 +23,14 @@ pub enum Action {
         user: String,
         remember: bool,
     },
+    /// A profile was picked ("Who's watching?"); `None` on a server without them.
+    ProfileChosen {
+        client: crate::api::Client,
+        user: Option<String>,
+        profile: Option<crate::api::Profile>,
+    },
+    /// Back to "Who's watching?", still signed in.
+    SwitchProfile,
     /// The saved session was rejected.
     NeedLogin(crate::api::Client),
     /// The server says the signed-in user's admin rights changed.

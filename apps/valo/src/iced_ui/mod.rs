@@ -14,6 +14,7 @@ mod images;
 mod library;
 mod login;
 mod loose;
+mod profiles;
 mod seekbar;
 mod setup;
 mod spaced;
@@ -68,6 +69,8 @@ enum Stage {
     Setup(Setup),
     Check(Check),
     Login(Login),
+    /// "Who's watching?": after signing in and on every start.
+    Profiles(profiles::Profiles),
     /// Connected (and signed in when the server wants it).
     Library(Box<Library>),
 }
@@ -79,6 +82,7 @@ impl Stage {
             Stage::Setup(s) => s.busy(),
             Stage::Check(c) => c.busy(),
             Stage::Login(l) => l.busy(),
+            Stage::Profiles(p) => p.busy(),
             Stage::Library(l) => l.busy(),
         }
     }
@@ -202,6 +206,8 @@ enum Modal {
     Settings,
     Update,
     WhatsNew,
+    /// macOS: this build is experimental.
+    MacExperimental,
 }
 
 #[derive(Clone, Debug)]
@@ -211,6 +217,7 @@ pub enum Message {
     Setup(setup::Msg),
     Check(check::Msg),
     Login(login::Msg),
+    Profiles(profiles::Msg),
     Library(library::Msg),
     Dialog(dialogs::Msg),
     /// The desktop's light or dark setting, at start and when it changes.
@@ -296,8 +303,8 @@ impl App {
 
     fn title(&self) -> String {
         match self.watch.as_ref().and_then(Watch::title) {
-            Some(t) => format!("{t} — Valo"),
-            None => "Valo".to_owned(),
+            Some(t) => format!("{t} — {}", crate::APP_NAME),
+            None => crate::APP_NAME.to_owned(),
         }
     }
 
@@ -442,6 +449,13 @@ impl App {
                 }
                 _ => Task::none(),
             },
+            Message::Profiles(msg) => match &mut self.stage {
+                Stage::Profiles(p) => {
+                    let out = p.update(msg);
+                    self.out(out)
+                }
+                _ => Task::none(),
+            },
             Message::Library(msg) => match &mut self.stage {
                 Stage::Library(l) => {
                     let out = l.update(msg, &self.progress, &self.cfg);
@@ -479,11 +493,12 @@ impl App {
                     Stage::Setup(s) => s.tick(),
                     Stage::Check(c) => c.tick(),
                     Stage::Login(l) => l.tick(),
+                    Stage::Profiles(p) => p.tick(),
                     Stage::Library(l) => {
                         self.sync.tick(
                             crate::util::Waker::none(),
                             l.client(),
-                            l.user(),
+                            l.data_user().as_deref(),
                             &mut self.progress,
                             false,
                         );
@@ -721,10 +736,25 @@ impl App {
     }
 
     /// Show the library of `client`'s server, the wordmark over it while it loads.
-    fn open_library(&mut self, client: Client, user: Option<String>) {
+    fn open_library(
+        &mut self,
+        client: Client,
+        user: Option<String>,
+        profile: Option<crate::api::Profile>,
+    ) {
         self.images.set_client(Some(client.clone()));
-        self.stage = Stage::Library(Box::new(Library::new(client, user)));
+        self.stage = Stage::Library(Box::new(Library::new(client, user, profile)));
         self.splash = Some(dialogs::Splash::new());
+    }
+
+    /// "Who's watching?" for a signed-in `client`; straight to the library
+    /// without sign-in (the picker itself goes on when the server has no profiles).
+    fn choose_profile(&mut self, client: Client, user: Option<String>) {
+        if client.token.is_none() {
+            return self.open_library(client, user, None);
+        }
+        self.images.set_client(Some(client.clone()));
+        self.stage = Stage::Profiles(profiles::Profiles::new(client, user));
     }
 
     /// Show the style and theme from the settings (System: as the desktop is).
@@ -742,6 +772,9 @@ impl App {
         }
         if self.splash.is_some() {
             return None;
+        }
+        if dialogs::MAC_EXPERIMENTAL && self.cfg.mac_notice_version != update::VERSION {
+            return Some(Modal::MacExperimental);
         }
         if self.updates.popup().is_some() {
             return Some(Modal::Update);
@@ -769,6 +802,10 @@ impl App {
                     .choose(update::UpdateChoice::Later, crate::util::Waker::none()),
                 Some(Modal::WhatsNew) => {
                     self.cfg.seen_version = update::VERSION.to_owned();
+                    self.cfg.save();
+                }
+                Some(Modal::MacExperimental) => {
+                    self.cfg.mac_notice_version = update::VERSION.to_owned();
                     self.cfg.save();
                 }
                 None => {}
@@ -819,6 +856,7 @@ impl App {
         match &self.stage {
             Stage::Library(l) => Some(conn(l.client(), l.user())),
             Stage::Login(l) => Some(conn(l.client(), None)),
+            Stage::Profiles(p) => Some(conn(p.client(), None)),
             Stage::Setup(_) | Stage::Check(_) => None,
         }
     }
@@ -851,12 +889,13 @@ impl App {
                     }
                     return self.login(client, None);
                 } else if !client.info.auth {
-                    self.open_library(client, None);
+                    self.open_library(client, None, None);
                 } else if let Some(t) = self.cfg.token.clone() {
                     client.token = Some(t);
                     client.admin = self.cfg.admin;
                     let user = Some(self.cfg.username.clone()).filter(|u| !u.is_empty());
-                    self.open_library(client, user);
+                    // every start asks who's watching, like a streaming service
+                    self.choose_profile(client, user);
                 } else {
                     return self.login(client, None);
                 }
@@ -877,12 +916,33 @@ impl App {
                         c.signed_in(client, Some(user));
                         self.stage = Stage::Check(c);
                     }
-                    _ => self.open_library(client, Some(user)),
+                    _ => self.choose_profile(client, Some(user)),
                 }
             }
             Action::Ready { client, user } => {
                 self.remember_server();
-                self.open_library(client, user);
+                self.choose_profile(client, user);
+            }
+            Action::ProfileChosen {
+                client,
+                user,
+                profile,
+            } => {
+                if self.cfg.token.is_some() {
+                    self.cfg.admin = client.admin;
+                    self.cfg.save();
+                }
+                self.open_library(client, user, profile);
+            }
+            Action::SwitchProfile => {
+                // not a sign-out: the same session, on another profile
+                if let Stage::Library(l) = &self.stage {
+                    self.sync
+                        .finish(l.client(), l.data_user().as_deref(), &mut self.progress);
+                    self.progress.flush();
+                    let (c, u) = (l.client().clone(), l.user().map(str::to_owned));
+                    self.choose_profile(c, u);
+                }
             }
             Action::NeedLogin(mut client) => {
                 client.token = None;
@@ -1006,7 +1066,8 @@ impl App {
         }
         self.watch = None;
         if let Stage::Library(l) = &self.stage {
-            self.sync.finish(l.client(), l.user(), &mut self.progress);
+            self.sync
+                .finish(l.client(), l.data_user().as_deref(), &mut self.progress);
         }
         self.progress.flush();
         self.note_window();
@@ -1049,6 +1110,7 @@ impl App {
                     (dialogs::update_available(rel, in_place, flatpak), 460.0)
                 }
                 Modal::WhatsNew => (dialogs::whats_new(&self.cfg.seen_version), 460.0),
+                Modal::MacExperimental => (dialogs::mac_experimental(), 460.0),
             };
             page = dialogs::modal(
                 page,
@@ -1088,8 +1150,9 @@ impl App {
     fn screen(&self) -> Element<'_, Message> {
         let name = match &self.stage {
             Stage::Login(l) => l.client().info.name.clone(),
+            Stage::Profiles(p) => p.client().info.name.clone(),
             Stage::Library(l) => l.client().info.name.clone(),
-            _ => "Valo".to_owned(),
+            _ => crate::APP_NAME.to_owned(),
         };
         let settings = chrome::bar_button(Icon::Settings, "Settings", Message::OpenSettings);
         let (left, right): (Element<Message>, Element<Message>) = match &self.stage {
@@ -1117,6 +1180,7 @@ impl App {
             Stage::Setup(s) => s.view().map(Message::Setup),
             Stage::Check(c) => c.view().map(Message::Check),
             Stage::Login(l) => l.view().map(Message::Login),
+            Stage::Profiles(p) => p.view().map(Message::Profiles),
             Stage::Library(l) => l
                 .view(library::Env {
                     images: &self.images,
@@ -1137,6 +1201,9 @@ impl App {
                 format!("Connected to {}  |  sign-in required", l.client().info.name)
             }
             Stage::Check(c) => format!("Checking {}", c.address()),
+            Stage::Profiles(p) => {
+                format!("Connected to {}  |  choose a profile", p.client().info.name)
+            }
             Stage::Library(l) => l.status().0,
             Stage::Setup(_) => "Not connected".to_owned(),
         };

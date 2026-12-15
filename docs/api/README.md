@@ -12,6 +12,7 @@ This guide is for whoever runs the media server. It covers what Valo asks the se
 | Build the library JSON (movies, series, episodes, cast, …)   | [The library](library.md)                  |
 | Sync resume points and watched marks between devices         | [Watch progress](progress.md)              |
 | Sync My list and Continue watching between devices           | [My list and Continue watching](lists.md)  |
+| Let an account have up to 5 profiles (kids, PIN-locked)      | [Profiles](profiles.md)                    |
 | Serve video files and artwork                                | [Streams and images](streams.md)           |
 | Manage users and rescan from the app's Admin page            | [Admin API](admin.md)                      |
 | Fill the Admin dashboard: status, syncs, live log            | [Dashboard](admin-dashboard.md)            |
@@ -41,6 +42,7 @@ This guide is for whoever runs the media server. It covers what Valo asks the se
 | `POST /api/logout`                      | optional                     | [Sign-in](auth.md#post-apilogout-optional) |
 | `GET /api/me`                           | optional                     | [Sign-in](auth.md#get-apime-optional) |
 | `GET /api/sessions`, `DELETE /api/sessions/<id>` | optional            | [Sign-in](auth.md#get-apisessions-optional) |
+| `/api/profiles`, `/api/profiles/<id>/select` | optional                | [Profiles](profiles.md)               |
 | `GET /api/library`                      | required                     | [The library](library.md)             |
 | `GET /api/progress`, `POST /api/progress` | optional                   | [Watch progress](progress.md)         |
 | `GET`/`POST /api/mylist`, `/api/hidden`   | optional                   | [My list and Continue watching](lists.md) |

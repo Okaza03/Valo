@@ -157,12 +157,18 @@ fn run() -> Res {
         Some("dmg") => dmg(),
         Some("install") => install(a.next()),
         Some("uninstall") => uninstall(a.next()),
-        Some("dist") if cfg!(windows) => dist_windows(Arch::parse(a.next())?).map(|_| ()),
+        Some("dist") if cfg!(windows) => {
+            let (arch, test) = arch_and_test(a)?;
+            dist_windows(arch, test).map(|_| ())
+        }
         Some("dist") => dist(),
         Some("deb") => cargo(&["deb", "-p", NAME]),
         Some("appimage") => appimage(),
         Some("ffmpeg") => ffmpeg(Arch::parse(a.next())?),
-        Some("installer") => installer(Arch::parse(a.next())?),
+        Some("installer") => {
+            let (arch, test) = arch_and_test(a)?;
+            installer(arch, test)
+        }
         Some("ci") => {
             cargo(&["fmt", "--all", "--check"])?;
             cargo(&[
@@ -176,10 +182,16 @@ fn run() -> Res {
             cargo(&["test", "--workspace"])
         }
         _ => {
-            eprintln!("usage: cargo xtask <install [prefix] | uninstall [prefix] | dist | deb | appimage | dmg | ffmpeg [arch] | installer [arch] | ci>\n  arch (Windows): x86_64 (default) or aarch64");
+            eprintln!("usage: cargo xtask <install [prefix] | uninstall [prefix] | dist [arch] [--test] | deb | appimage | dmg | ffmpeg [arch] | installer [arch] [--test] | ci>\n  arch (Windows): x86_64 (default) or aarch64\n  --test: \"Valo Test\", which installs next to Valo with its own settings");
             exit(2);
         }
     }
+}
+
+/// `[arch] [--test]`, in either order.
+fn arch_and_test(args: impl Iterator<Item = String>) -> Res<(Arch, bool)> {
+    let (flags, rest): (Vec<String>, Vec<String>) = args.partition(|a| a == "--test");
+    Ok((Arch::parse(rest.into_iter().next())?, !flags.is_empty()))
 }
 
 fn put(src: &Path, dst: &Path, mode: u32) -> Res {
@@ -288,10 +300,19 @@ fn appimage() -> Res {
 
 /// Windows: valo.exe plus FFmpeg's DLLs in target/dist/<name>/, zipped.
 /// Returns the folder and the version.
-fn dist_windows(arch: Arch) -> Res<(PathBuf, String)> {
+/// The test build's files: "valo-test-…" (see `--test`).
+const TEST_NAME: &str = "valo-test";
+
+fn dist_windows(arch: Arch, test: bool) -> Res<(PathBuf, String)> {
     let ffmpeg = ffmpeg_dir(arch)?;
     let mut build = Command::new("cargo");
     build.args(["build", "--release", "-p", NAME]);
+    // read by the app (main.rs) and build.rs; unset, it's the real Valo
+    if test {
+        build.env("VALO_TEST", "1");
+    } else {
+        build.env_remove("VALO_TEST");
+    }
     if !arch.native() {
         build
             .args(["--target", arch.triple()])
@@ -300,7 +321,11 @@ fn dist_windows(arch: Arch) -> Res<(PathBuf, String)> {
     sh(build.current_dir(root()))?;
     let r = root();
     let version = env!("CARGO_PKG_VERSION").to_owned();
-    let name = format!("{NAME}-{version}-windows-{}", arch.name());
+    let name = format!(
+        "{}-{version}-windows-{}",
+        if test { TEST_NAME } else { NAME },
+        arch.name()
+    );
     let out = r.join("target/dist");
     let tree = out.join(&name);
     let _ = fs::remove_dir_all(&tree);
@@ -335,8 +360,8 @@ fn dist_windows(arch: Arch) -> Res<(PathBuf, String)> {
 
 /// Windows: the Inno Setup installer, target/dist/valo-vX.Y.Z-<arch>-setup.exe.
 /// Needs Inno Setup 6 (`iscc` on PATH, or in its default folder).
-fn installer(arch: Arch) -> Res {
-    let (tree, version) = dist_windows(arch)?;
+fn installer(arch: Arch, test: bool) -> Res {
+    let (tree, version) = dist_windows(arch, test)?;
     // machine-wide install, or winget's per-user one
     let iscc = env::var_os("ISCC").map(PathBuf::from).unwrap_or_else(|| {
         [
@@ -350,13 +375,18 @@ fn installer(arch: Arch) -> Res {
         .unwrap_or_else(|| "iscc".into())
     });
     let out = root().join("target/dist");
-    sh(Command::new(iscc)
+    let mut iscc = Command::new(iscc);
+    if test {
+        iscc.arg("/DTest=1");
+    }
+    let name = if test { TEST_NAME } else { NAME };
+    sh(iscc
         .arg(format!("/DAppVersion={version}"))
         .arg(format!("/DArch={}", arch.name()))
         .arg(format!("/DSourceDir={}", tree.display()))
         .arg(format!("/DOutputDir={}", out.display()))
         .arg(format!(
-            "/DOutputName={NAME}-v{version}-{}-setup",
+            "/DOutputName={name}-v{version}-{}-setup",
             arch.name()
         ))
         .arg(root().join("packaging/windows/valo.iss")))
@@ -414,7 +444,8 @@ fn dmg() -> Res {
         .arg(work.join("root/Applications")))?;
     let out = r.join("target/dist");
     fs::create_dir_all(&out)?;
-    let dmg = out.join(format!("{NAME}-v{version}-macos-{arch}.dmg"));
+    // the Mac app is experimental (see dialogs::mac_experimental), and the name says so
+    let dmg = out.join(format!("{NAME}-v{version}-macos-{arch}-experimental.dmg"));
     let _ = fs::remove_file(&dmg);
     sh(Command::new("hdiutil")
         .args([

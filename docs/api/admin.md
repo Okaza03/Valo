@@ -39,7 +39,7 @@ The app shows the Admin page when [`/api/login`](auth.md#post-apilogin-required-
 | ------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------- |
 | `GET /api/admin/users`                |                                                      | `[{"name": "user", "admin": false, "sessions": 2, "last_active": 1760400000}]`  |
 | `POST /api/admin/users`               | `{"username": "…", "password": "…", "admin": false, "display_name": "…"}` | `201`; `409` or `422` when the name is taken, `422` when a field is missing     |
-| `PATCH /api/admin/users/<name>`       | `{"admin": true}`, `{"password": "…"}`, `{"display_name": "…"}` and/or `{"must_change_password": true}` | `200`. A new password ends the user's sessions                                  |
+| `PATCH /api/admin/users/<name>`       | `{"admin": true}`, `{"password": "…"}`, `{"display_name": "…"}`, `{"max_age": 7}` and/or `{"must_change_password": true}` | `200`. A new password ends the user's sessions                                  |
 | `DELETE /api/admin/users/<name>`      |                                                      | `200`                                                                           |
 | `POST /api/admin/users/<name>/logout` |                                                      | `200`: every session of that user ends                                          |
 | `POST /api/admin/rescan`              |                                                      | `{"movies": 12, "series": 3, "episodes": 80}`: read the media folders again now |
@@ -64,6 +64,8 @@ The app shows the Admin page when [`/api/login`](auth.md#post-apilogin-required-
 | `sessions`    | int         |              | How many devices are signed in (active tokens)                                                    |
 | `display_name` | string     |              | Shown instead of the username when set; the username goes under it as `@name` |
 | `must_change_password` | bool |            | The user is asked to pick a new password (see below). Missing counts as `false` |
+| `kid`         | bool        |              | A kids account (see [Kids accounts](#kids-accounts)). Missing counts as `false`                  |
+| `max_age`     | int or null |              | A kids account's age limit; `null` for everyone else                                              |
 | `last_active` | int or null |              | Unix time the user was last active: their last saved watch progress or last token use, whichever is later. `null` if never |
 
 This is also how the app finds out the server has an admin API at all: without it, the Admin page says the server can't be managed from the app.
@@ -78,6 +80,7 @@ Adds a user.
 | `password` | string | **required** |                                     |
 | `admin`    | bool   |              | Defaults to `false`                 |
 | `display_name` | string |          | Optional; defaults to the username  |
+| `max_age`  | int    |              | Makes it a [kids account](#kids-accounts) with this age limit (0–21). Can't go with `"admin": true` |
 
 `201` on success. The body is ignored; returning the new user in the list shape is a good choice. `409` or `422` with a message when the username is taken, `422` when a field is missing or too short (for example `{"message": "That username is already taken"}`). Length rules are up to you; put them in the message.
 
@@ -94,6 +97,17 @@ Changes a user. The body has any of `admin`, `password`, `display_name` and `mus
 `200` on success; the body is ignored. Setting a new password must also delete all of that user's tokens, so every device they're on is signed out.
 
 `must_change_password` is the user menu's _Require a new password_. While it's `true`, report it from [`GET /api/me`](auth.md#get-apime-optional); the app then asks the user for a new password each time it opens (they can pick _Later_) and sends it to [`POST /api/password`](auth.md#post-apipassword-optional), which clears the flag. `422` with a message when the change isn't allowed, for example `{"message": "You cannot remove your own admin rights"}`.
+
+## Kids accounts
+
+A user with a `max_age` is a kids account. The app shows it as _Kids · age 7_, and the admin picks or changes the limit from the user's row (`PATCH` with `{"max_age": 12}`; `{"max_age": null}` makes them a normal account again). A kids account can't be an admin: refuse either change with `422`.
+
+The server does the hiding, so every app (desktop, Android) honours it without knowing about it. For a kids account:
+
+- [`GET /api/library`](library.md) lists only the movies and series whose `rating` is for `max_age` or younger. The reference server reads the age from the rating: `G`, `U`, `TV-Y`, `TV-G` are 0, `TV-Y7` 7, `PG` 8, `TV-PG` 10, `PG-13` 13, `R` and `TV-MA` 17, `NC-17` 18, and ratings with a number in them (`12`, `12A`, `TV-14`, `FSK 16`, `16+`) that number. A title with no rating, or one it can't read (`Not Rated`), is hidden.
+- `/media/…` answers `403` for the files of every other title.
+- `GET /api/addons` is empty, as addon catalogs carry no ratings, and `GET /api/watchers` leaves out what the kid can't see.
+- [`POST /api/login`](auth.md) and [`GET /api/me`](auth.md#get-apime-optional) add `"kid": true, "max_age": 7`.
 
 ## `DELETE /api/admin/users/<name>`
 

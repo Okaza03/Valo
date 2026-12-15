@@ -201,7 +201,7 @@ private fun UpdateButtons(model: AppModel) {
 @Composable
 private fun ProfileMenu(model: AppModel) {
     val ctx = LocalContext.current
-    val user = model.prefs.user?.takeIf { model.client?.token != null } ?: "Guest"
+    val user = model.shownName?.takeIf { model.client?.token != null } ?: "Guest"
     var open by remember { mutableStateOf(false) }
     var wasOpen by remember { mutableStateOf(false) }
     val button = remember { FocusRequester() }
@@ -250,6 +250,7 @@ private fun ProfileMenu(model: AppModel) {
                 MenuItem(if (model.busy) "Refreshing…" else "Refresh library") { model.loadLibrary() },
                 MenuItem("Change server", model::changeServer),
                 null,
+                if (model.profile != null) MenuItem("Switch profile", model::switchProfile) else null,
                 if (model.client?.token != null) MenuItem("Sign out", model::signOut) else null,
                 MenuItem("Quit") { (ctx as? Activity)?.finish() },
             ).let { l -> l.filterIndexed { i, it -> it != null || (i > 0 && l[i - 1] != null) } },

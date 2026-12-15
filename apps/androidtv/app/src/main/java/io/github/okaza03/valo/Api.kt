@@ -309,7 +309,37 @@ data class Listed(
 
 /** `GET /api/me`. */
 @Serializable
-data class Me(val admin: Boolean = false, @SerialName("must_change_password") val mustChangePassword: Boolean = false)
+data class Me(
+    val admin: Boolean = false,
+    @SerialName("must_change_password") val mustChangePassword: Boolean = false,
+    /** The profile this sign-in is on, on servers with profiles. */
+    val profile: Profile? = null,
+)
+
+/** One of the account's profiles ("Who's watching?"), with its own progress and My list. */
+@Serializable
+data class Profile(
+    val id: String,
+    val name: String,
+    /** The account's own profile, which can't be deleted. */
+    val main: Boolean = false,
+    /** Has an age limit: only titles rated for [maxAge] or younger. */
+    val kid: Boolean = false,
+    @SerialName("max_age") val maxAge: Int? = null,
+    /** Switching into it asks for its 4-digit PIN. */
+    val locked: Boolean = false,
+)
+
+/** `GET /api/profiles`. */
+@Serializable
+data class Profiles(
+    val profiles: List<Profile> = emptyList(),
+    /** The profile this sign-in is on now. */
+    val current: String? = null,
+    val max: Int = 5,
+    /** False on a kids profile: it can pick a profile but not change them. */
+    @SerialName("can_manage") val canManage: Boolean = false,
+)
 
 /** The home page as the server's admin set it up (`GET /api/layout`). */
 @Serializable
@@ -419,6 +449,9 @@ class Unauthorized : IOException("Your session expired. Please sign in again.")
 
 class ServerError(message: String) : IOException(message)
 
+/** Choosing a locked profile needs its PIN, or the PIN was wrong. */
+class PinNeeded(message: String) : IOException(message)
+
 /** "192.168.1.5:8080/" -> "http://192.168.1.5:8080" */
 fun normalize(input: String): String {
     val s = input.trim().trimEnd('/')
@@ -452,7 +485,7 @@ class Client(val base: String, val info: ServerInfo, @Volatile var token: String
         try {
             http.newCall(req).execute().use(handle)
         } catch (e: IOException) {
-            throw if (e is Unauthorized || e is ServerError || e is NoEndpoint) e else ServerError("$what: ${e.message}")
+            throw if (e is Unauthorized || e is ServerError || e is NoEndpoint || e is PinNeeded) e else ServerError("$what: ${e.message}")
         }
 
     private fun Response.fail(what: String): Nothing =
@@ -605,6 +638,76 @@ class Client(val base: String, val info: ServerInfo, @Volatile var token: String
                 )
             }
         }
+    }
+
+    // ------------------------------------------------------------ profiles
+
+    /** The server's message: "error" (Python), or "message" (Laravel's validation). */
+    private fun errorOf(r: Response, fallback: String): String =
+        runCatching {
+            val o = json.parseToJsonElement(r.body.string()) as JsonObject
+            ((o["error"] ?: o["message"]) as JsonPrimitive).content
+        }.getOrNull()?.replaceFirstChar { it.uppercase() } ?: fallback
+
+    private fun profilePath(id: String) =
+        "/api/profiles/" + java.net.URLEncoder.encode(id, "UTF-8").replace("+", "%20")
+
+    /** The account's profiles; null when the server has none (everyone watches as the account). */
+    fun profiles(): Profiles? {
+        if (token == null) return null
+        return call(request("/api/profiles").build(), "Can't load the profiles") { r ->
+            when {
+                r.code in listOf(404, 405, 501) -> null
+                r.code == 401 -> throw Unauthorized()
+                !r.isSuccessful -> r.fail("Can't load the profiles")
+                else -> runCatching { json.decodeFromString<Profiles>(r.body.string()) }.getOrNull()
+            }
+        }
+    }
+
+    /** Watch as profile [id] from now on. A locked one needs [pin]; without it, or with a wrong one, throws [PinNeeded]. */
+    fun selectProfile(id: String, pin: String? = null): Me {
+        val body = buildJsonObject { if (pin != null) put("pin", pin) }
+        val req = request(profilePath(id) + "/select").post(body.toString().toRequestBody(JSON)).build()
+        return call(req, "Can't open the profile") { r ->
+            when {
+                r.isSuccessful -> runCatching { json.decodeFromString<Me>(r.body.string()) }.getOrDefault(Me())
+                r.code == 401 -> throw Unauthorized()
+                r.code == 403 -> throw PinNeeded(errorOf(r, "Wrong PIN"))
+                else -> throw ServerError(errorOf(r, "Can't open the profile: the server answered ${r.code}"))
+            }
+        }
+    }
+
+    /** Add a profile: [maxAge] makes it a kids profile, [pin] (4 digits) locks it. */
+    fun addProfile(name: String, maxAge: Int?, pin: String?) {
+        val body = buildJsonObject {
+            put("name", name.trim())
+            if (maxAge != null) put("max_age", maxAge)
+            if (!pin.isNullOrEmpty()) put("pin", pin)
+        }
+        val req = request("/api/profiles").post(body.toString().toRequestBody(JSON)).build()
+        call(req, "Can't add the profile") { r -> if (!r.isSuccessful) throw ServerError(errorOf(r, "Can't add the profile")) }
+    }
+
+    /** Change a profile's name and age limit; [pin] sets a new PIN, [removePin] takes it off. */
+    fun updateProfile(id: String, name: String, maxAge: Int?, pin: String?, removePin: Boolean) {
+        val body = buildJsonObject {
+            put("name", name.trim())
+            put("max_age", maxAge?.let { JsonPrimitive(it) } ?: kotlinx.serialization.json.JsonNull)
+            when {
+                !pin.isNullOrEmpty() -> put("pin", pin)
+                removePin -> put("pin", kotlinx.serialization.json.JsonNull)
+            }
+        }
+        val req = request(profilePath(id)).patch(body.toString().toRequestBody(JSON)).build()
+        call(req, "Can't save the profile") { r -> if (!r.isSuccessful) throw ServerError(errorOf(r, "Can't save the profile")) }
+    }
+
+    /** Delete a profile with its progress and My list. */
+    fun deleteProfile(id: String) {
+        val req = request(profilePath(id)).delete().build()
+        call(req, "Can't delete the profile") { r -> if (!r.isSuccessful) throw ServerError(errorOf(r, "Can't delete the profile")) }
     }
 
     /** The admin's home page; the usual one when the server has none. */

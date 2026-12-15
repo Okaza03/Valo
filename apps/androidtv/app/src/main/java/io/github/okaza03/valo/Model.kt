@@ -25,6 +25,8 @@ sealed interface Screen {
     data class Loading(val message: String) : Screen
     data class Setup(val error: String? = null) : Screen
     data class Login(val error: String? = null) : Screen
+    /** "Who's watching?": on every start and after signing in. */
+    data class Profiles(val error: String? = null) : Screen
     data object Home : Screen
     /** All movies or all series, with filters (the desktop app's Movies and TV Shows tabs). */
     data class Grid(val kind: Kind) : Screen
@@ -138,6 +140,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var layout by mutableStateOf(ServerLayout())
         private set
     val discover = Discover(viewModelScope, this)
+
+    /** The account's profiles, for "Who's watching?"; null until loaded. */
+    var profiles: Profiles? by mutableStateOf(null)
+        private set
+    /** Who's watching; null on a server without profiles. */
+    var profile: Profile? by mutableStateOf(null)
+        private set
+    /** The name the app shows: the profile's, or the account's. */
+    val shownName: String? get() = profile?.name ?: prefs.user
 
     /** An admin asked this user to pick a new password: asked each time the app opens. */
     var askPassword by mutableStateOf(false)
@@ -262,7 +273,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             c.token = prefs.token
             client = c
             resetSync()
-            if (c.info.auth && c.token == null) replace(Screen.Login()) else loadLibrary()
+            when {
+                c.info.auth && c.token == null -> replace(Screen.Login())
+                // every start asks who's watching, like a streaming service
+                c.token != null -> chooseProfile()
+                else -> loadLibrary()
+            }
         }
     }
 
@@ -278,7 +294,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             prefs.token = s.token
             prefs.user = s.name ?: user
             resetSync()
-            loadLibrary()
+            chooseProfile()
         }
     }
 
@@ -315,6 +331,89 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ------------------------------------------------------------ profiles
+
+    /** "Who's watching?". Straight on to the library when the server has no profiles. */
+    fun chooseProfile(error: String? = null) {
+        val c = client ?: return
+        library = null
+        profile = null
+        replace(Screen.Profiles(error))
+        busy = true
+        viewModelScope.launch {
+            val res = runCatching { withContext(Dispatchers.IO) { c.profiles() } }
+            busy = false
+            res.onSuccess { p -> if (p == null) loadLibrary() else profiles = p }
+                .onFailure { if (it is Unauthorized) signedOut(it.message) else replace(Screen.Profiles(it.message)) }
+        }
+    }
+
+    /** Watch as [p]. A locked one needs [pin]: [onPin] hears when it's missing or wrong. */
+    fun pickProfile(p: Profile, pin: String? = null, onPin: (String) -> Unit = {}) {
+        val c = client ?: return
+        if (busy) return
+        busy = true
+        viewModelScope.launch {
+            val res = runCatching { withContext(Dispatchers.IO) { c.selectProfile(p.id, pin) } }
+            busy = false
+            res.onSuccess { me ->
+                profile = me.profile ?: p
+                resetSync()
+                loadLibrary()
+            }.onFailure {
+                when (it) {
+                    is PinNeeded -> onPin(it.message ?: "Enter the PIN")
+                    is Unauthorized -> signedOut(it.message)
+                    else -> replace(Screen.Profiles(it.message))
+                }
+            }
+        }
+    }
+
+    /** Back to "Who's watching?", still signed in: not the same as signing out. */
+    fun switchProfile() {
+        val c = client ?: return
+        val prefix = prefix(c)
+        viewModelScope.launch {
+            // this profile's unsent progress first, under its own key
+            if (!syncOff) runCatching { withContext(Dispatchers.IO) { push(c, prefix) } }
+            if (!listsOff) runCatching { pushLists(c, prefix) }
+            chooseProfile()
+        }
+    }
+
+    /** Load the list again after a change, staying on the screen. */
+    private suspend fun reloadProfiles(c: Client) {
+        runCatching { withContext(Dispatchers.IO) { c.profiles() } }.onSuccess { profiles = it }
+    }
+
+    /** Add ([id] null) or change a profile. [done] hears the error, or null once it's saved. */
+    fun saveProfile(id: String?, name: String, maxAge: Int?, pin: String?, removePin: Boolean, done: (String?) -> Unit) {
+        val c = client ?: return
+        busy = true
+        viewModelScope.launch {
+            val res = runCatching {
+                withContext(Dispatchers.IO) {
+                    if (id == null) c.addProfile(name, maxAge, pin) else c.updateProfile(id, name, maxAge, pin, removePin)
+                }
+            }
+            if (res.isSuccess) reloadProfiles(c)
+            busy = false
+            done(res.exceptionOrNull()?.message)
+        }
+    }
+
+    fun deleteProfile(id: String, done: (String?) -> Unit) {
+        val c = client ?: return
+        busy = true
+        viewModelScope.launch {
+            val res = runCatching { withContext(Dispatchers.IO) { c.deleteProfile(id) } }
+            if (res.isSuccess) reloadProfiles(c)
+            busy = false
+            done(res.exceptionOrNull()?.message)
+        }
+    }
+
     /** Details the addons filled in, or cast photos found. */
     fun fillLibrary(f: (Library) -> Library) {
         library = library?.let(f)
@@ -326,7 +425,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (c.token == null) return
         viewModelScope.launch {
             val me = runCatching { withContext(Dispatchers.IO) { c.me() } }.getOrNull()
-            if (me?.mustChangePassword == true) {
+            // a kids profile can't change the account's password
+            if (me?.mustChangePassword == true && profile?.kid != true) {
                 password = PasswordState.Editing()
                 askPassword = true
             }
@@ -586,6 +686,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         client?.token = null
         prefs.token = null
         library = null
+        profile = null
+        profiles = null
         replace(Screen.Login(message))
     }
 
@@ -599,6 +701,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         client?.let { c -> viewModelScope.launch(Dispatchers.IO) { c.logout() } }
         client = null
         library = null
+        profile = null
+        profiles = null
         prefs.token = null
         replace(Screen.Setup())
     }
@@ -608,11 +712,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /**
      * Where one user's progress lives in progress.json: keys are this plus the
      * item id. Each signed-in user of a server gets their own, like on the
-     * desktop (config::user_prefix).
+     * desktop (config::user_prefix), and each profile but the account's own
+     * its own ("<user>#p:<profile id>").
      */
     private fun prefix(c: Client? = client): String {
         val user = if (c?.info?.auth == true) prefs.user.orEmpty().lowercase() else ""
-        return c?.base.orEmpty() + "|@" + user + "|"
+        val who = profile?.takeIf { !it.main }?.let { "$user#p:${it.id}" } ?: user
+        return c?.base.orEmpty() + "|@" + who + "|"
     }
 
     /** Everything watched or started, newest first (the profile page's history). */

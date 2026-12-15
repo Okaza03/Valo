@@ -82,7 +82,10 @@ pub enum Install {
 
 impl Install {
     pub fn detect() -> Self {
-        if let Some(p) = crate::integrate::appimage() {
+        if crate::TEST {
+            // its installer would put the real Valo over the test build
+            Install::Other
+        } else if let Some(p) = crate::integrate::appimage() {
             Install::AppImage(p.into())
         } else if cfg!(windows) && installed_by_setup() {
             Install::WindowsSetup
@@ -550,6 +553,10 @@ pub struct ToastView {
 impl Updates {
     /// `manual` checks always report back; automatic ones only when there's an update.
     pub fn check(&mut self, wake: impl Into<Waker>, manual: bool) {
+        // a test build only looks when asked
+        if crate::TEST && !manual {
+            return;
+        }
         if self.task.is_none() {
             let flatpak = self.install == Install::Flatpak;
             self.task = Some((manual, Task::spawn(wake, move || latest(flatpak))));

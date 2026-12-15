@@ -198,6 +198,8 @@ pub enum Msg {
     /// The pointer moved near the open profile menu: it stays open.
     MenuStay,
     SignOut,
+    /// Back to "Who's watching?", still signed in.
+    SwitchProfile,
     Quit,
     CopyNote,
     Docs,
@@ -214,6 +216,8 @@ pub struct Env<'a> {
 pub struct Library {
     client: Client,
     user: Option<String>,
+    /// Who's watching, on a server with profiles.
+    profile: Option<api::Profile>,
     lib: Option<Arc<api::Library>>,
     loading: Option<Job<Result<api::Library>>>,
     loaded_at: Option<Instant>,
@@ -283,7 +287,7 @@ pub struct Library {
 }
 
 impl Library {
-    pub fn new(client: Client, user: Option<String>) -> Self {
+    pub fn new(client: Client, user: Option<String>, profile: Option<api::Profile>) -> Self {
         let me = client.token.is_some().then(|| {
             let c = client.clone();
             Job::spawn(move || c.me())
@@ -291,6 +295,7 @@ impl Library {
         let mut l = Self {
             client,
             user,
+            profile,
             lib: None,
             loading: None,
             loaded_at: None,
@@ -358,6 +363,17 @@ impl Library {
         self.user.as_deref()
     }
 
+    /// Whose progress and lists this is, kept on this computer: the account
+    /// for its own profile, "<account>#p:<profile>" for the others.
+    pub fn data_user(&self) -> Option<String> {
+        match &self.profile {
+            Some(p) if !p.main => {
+                Some(format!("{}#p:{}", self.user.as_deref().unwrap_or(""), p.id))
+            }
+            _ => self.user.clone(),
+        }
+    }
+
     pub fn has_library(&self) -> bool {
         self.lib.is_some()
     }
@@ -379,7 +395,7 @@ impl Library {
     }
 
     fn prefix(&self) -> String {
-        crate::config::user_prefix(&self.client.base, self.user.as_deref())
+        crate::config::user_prefix(&self.client.base, self.data_user().as_deref())
     }
 
     fn key(&self, id: &str) -> String {
@@ -484,7 +500,7 @@ impl Library {
         self.lists.tick(
             Waker::none(),
             &self.client,
-            self.user.as_deref(),
+            self.data_user().as_deref(),
             &mut self.watchlist,
             &mut self.hidden,
         );
@@ -730,6 +746,10 @@ impl Library {
                 self.menu = false;
                 return Out::Act(Action::SignOut(self.client.clone()));
             }
+            Msg::SwitchProfile => {
+                self.menu = false;
+                return Out::Act(Action::SwitchProfile);
+            }
             Msg::Quit => {
                 self.menu = false;
                 return Out::Act(Action::Quit);
@@ -825,8 +845,18 @@ impl Library {
         Out::Top(PAGE)
     }
 
+    /// The profile's name, or the account's.
     fn shown_name(&self) -> String {
-        self.user.clone().unwrap_or_else(|| "Guest".to_owned())
+        self.profile
+            .as_ref()
+            .map(|p| p.name.clone())
+            .or_else(|| self.user.clone())
+            .unwrap_or_else(|| "Guest".to_owned())
+    }
+
+    /// The account has profiles to switch between.
+    fn has_profiles(&self) -> bool {
+        self.profile.is_some()
     }
 
     /// The profile button: avatar, name and a caret.
@@ -893,12 +923,18 @@ impl Library {
             items = items.push(widgets::menu_item("Admin", Msg::Nav(View::Admin)));
         }
         items = items.push(separator());
+        if self.has_profiles() {
+            items = items.push(widgets::menu_item("Switch profile", Msg::SwitchProfile));
+        }
         if self.client.token.is_some() {
             items = items.push(widgets::menu_item("Sign out", Msg::SignOut));
         }
         items = items.push(widgets::menu_item("Quit", Msg::Quit));
         // how tall the menu is: the name, the items (32 each) and the lines
-        let rows = 2 + usize::from(self.client.admin) + usize::from(self.client.token.is_some());
+        let rows = 2
+            + usize::from(self.client.admin)
+            + usize::from(self.has_profiles())
+            + usize::from(self.client.token.is_some());
         let menu_h = 12.0 + 44.0 + 2.0 * 9.0 + rows as f32 * 34.0;
         let panel = container(items).padding(6).style(|_| {
             let p = theme::pal();

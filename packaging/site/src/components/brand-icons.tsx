@@ -32,6 +32,14 @@ export function LinuxIcon(props: P) {
   )
 }
 
+export function AppleIcon(props: P) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" {...props}>
+      <path d="M16.4 12.6c0-2.4 2-3.6 2.1-3.7-1.1-1.7-2.9-1.9-3.5-1.9-1.5-.2-2.9.9-3.7.9-.8 0-1.9-.9-3.2-.8-1.6 0-3.1 1-4 2.4-1.7 3-.4 7.3 1.2 9.7.8 1.2 1.8 2.5 3 2.4 1.2 0 1.7-.8 3.1-.8 1.5 0 1.9.8 3.2.8 1.3 0 2.2-1.2 3-2.4.9-1.4 1.3-2.7 1.3-2.8 0 0-2.5-1-2.5-3.8ZM14 5.5c.7-.8 1.1-1.9 1-3-1 0-2.1.7-2.8 1.5-.6.7-1.2 1.8-1 2.9 1 .1 2.1-.6 2.8-1.4Z" />
+    </svg>
+  )
+}
+
 export function AndroidIcon(props: P) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
@@ -46,5 +54,6 @@ export function AndroidIcon(props: P) {
 export function PlatformIcon({ id, ...props }: P & { id: PlatformId }) {
   if (id === "windows") return <WindowsIcon {...props} />
   if (id === "linux") return <LinuxIcon {...props} />
+  if (id === "macos") return <AppleIcon {...props} />
   return <AndroidIcon {...props} />
 }

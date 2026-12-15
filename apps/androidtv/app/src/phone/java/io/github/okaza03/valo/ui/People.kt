@@ -210,7 +210,7 @@ private fun FilmGrid(model: AppModel, lib: Library, f: Filmography) {
 fun ProfileScreen(model: AppModel, lib: Library) {
     val c = model.client ?: return
     val signedIn = c.token != null
-    val name = model.prefs.user?.takeIf { signedIn } ?: "Guest"
+    val name = model.shownName?.takeIf { signedIn } ?: "Guest"
     LaunchedEffect(Unit) { if (signedIn) model.loadDevices() }
     val w = WatchStats(model, lib)
     val ctx = LocalContext.current
@@ -301,6 +301,7 @@ fun ProfileScreen(model: AppModel, lib: Library) {
                     }
                     Btn(if (model.busy) "Refreshing…" else "Refresh library", model::loadLibrary, wide, enabled = !model.busy)
                     Btn("Change server", model::changeServer, wide)
+                    if (signedIn && model.profile != null) Btn("Switch profile", model::switchProfile, wide)
                     if (signedIn) Btn("Sign out", model::signOut, wide)
                     Btn("Quit", { (ctx as? Activity)?.finish() }, wide)
                 }

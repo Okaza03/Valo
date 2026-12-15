@@ -216,7 +216,7 @@ fn disk_path(url: &str) -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")));
     let hash = Sha256::digest(url.as_bytes());
     let name: String = hash.iter().take(16).map(|b| format!("{b:02x}")).collect();
-    Some(home?.join("valo").join("art").join(name))
+    Some(home?.join(crate::DATA_DIR).join("art").join(name))
 }
 
 /// The art's bytes: from disk when it was kept less than [`KEEP`] ago,
