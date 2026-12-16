@@ -294,8 +294,10 @@ impl State {
         walk(&dir, &mut vec![top], &mut files, &mut skipped);
         files.sort_by(|a, b| (&a.1, &a.0).cmp(&(&b.1, &b.0)));
         if files.is_empty() {
-            self.queue.lock().unwrap().note =
-                Some((format!("Nothing in {} can be uploaded.", dir.display()), false));
+            self.queue.lock().unwrap().note = Some((
+                format!("Nothing in {} can be uploaded.", dir.display()),
+                false,
+            ));
             return;
         }
         self.enqueue(files, skipped, client);
@@ -1153,11 +1155,21 @@ mod tests {
             std::fs::write(p, body).unwrap();
         }
         let (mut files, mut skipped) = (Vec::new(), 0);
-        walk(&show, &mut vec!["Show (2020)".into()], &mut files, &mut skipped);
+        walk(
+            &show,
+            &mut vec!["Show (2020)".into()],
+            &mut files,
+            &mut skipped,
+        );
         files.sort_by(|a, b| (&a.1, &a.0).cmp(&(&b.1, &b.0)));
         let got: Vec<(String, String)> = files
             .iter()
-            .map(|(p, at)| (at.join("/"), p.file_name().unwrap().to_string_lossy().into_owned()))
+            .map(|(p, at)| {
+                (
+                    at.join("/"),
+                    p.file_name().unwrap().to_string_lossy().into_owned(),
+                )
+            })
             .collect();
         let want = [
             ("Show (2020)", "poster.jpg"),
