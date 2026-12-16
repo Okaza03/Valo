@@ -279,7 +279,7 @@ jobs:
             target/dist/*
             target/debian/*.deb
 
-  # the website (packaging/site, React + shadcn); publish-repo.sh puts it on Pages
+  # the website (packaging/site, one page built with Vite); publish-repo.sh puts it on Pages
   site:
     runs-on: ubuntu-24.04
     steps:
