@@ -1,13 +1,13 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Valo: a fast, native player for your media library</title>
-    <meta name="description" content="Valo is a fast, native video player for your own movies and shows. Point it at a folder on nginx or Caddy and start watching: no media server required. Windows, Linux, macOS, Android TV, Android and Samsung TVs." />
-    <meta name="theme-color" content="#121317" />
-    <meta property="og:title" content="Valo: a fast, native player for your media library" />
-    <meta property="og:description" content="Point it at a folder on nginx or Caddy and start watching. No media server required." />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Valo: a fast, native player for your own media library</title>
+    <meta name="description" content="Valo is a small, fast, open-source video player for your self-hosted movies and shows. Built in Rust. Windows, Linux, macOS, Android TV, Android and Samsung TVs. Works with a plain nginx or Caddy folder listing, no media server required." />
+    <meta name="theme-color" content="#0d0c0b" />
+    <meta property="og:title" content="Valo: a fast, native player for your own media library" />
+    <meta property="og:description" content="Open-source Rust video player for self-hosted media. No media server required." />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="@BASE@/" />
     <meta property="og:image" content="@BASE@/og.jpg" />
@@ -18,20 +18,188 @@
     <!--
       packaging/flatpak/publish-repo.sh fills these in when it publishes the
       site (sed over the built index.html). Left as they are, the page is a
-      local preview and src/release.ts falls back to the latest release.
+      local preview and src/main.ts uses the latest release.
     -->
     <script id="valo-release" type="application/json">
       { "base": "@BASE@", "dl": "@DL@", "tag": "@TAG@", "version": "@VERSION@" }
     </script>
+    <script type="module" src="/src/main.ts"></script>
   </head>
   <body>
-    <div id="root"></div>
-    <noscript>
-      <p style="font: 16px system-ui; color: #ececee; background: #121317; padding: 24px">
-        Valo: a fast, native player for your media library. No media server required.
-        <a style="color: #6a93fa" href="https://github.com/Okaza03/Valo/releases/latest">Download it from the release page</a>.
-      </p>
-    </noscript>
-    <script type="module" src="/src/main.tsx"></script>
+<div class="wrap">
+  <nav>
+    <a class="brand" href="#top">
+      <img src="./valo.svg" alt="">
+      Valo
+    </a>
+    <div class="nav-links">
+      <a href="#features">Features</a>
+      <a href="#serve">Your server</a>
+      <a href="#download">Download</a>
+      <a class="gh" href="https://github.com/Okaza03/Valo">GitHub ↗</a>
+    </div>
+  </nav>
+</div>
+
+<header class="hero" id="top">
+  <div class="wrap">
+    <span class="pill">Open source · Written in Rust · MIT / Apache-2.0</span>
+    <h1>Your movies and shows.<br><em>No media server required.</em></h1>
+    <p class="lede">Valo is a small, fast, native video player for your own media library. Point it at a folder on nginx, Caddy or Apache and start watching on your PC, your phone or your TV.</p>
+    <div class="cta">
+      <a class="btn btn-primary" href="#download" id="hero-dl">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v13m0 0-5-5m5 5 5-5M4 21h16"/></svg>
+        <span>Download Valo</span>
+      </a>
+      <a class="btn btn-ghost" href="https://github.com/Okaza03/Valo">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.58.23 2.75.11 3.04.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+        View on GitHub
+      </a>
+    </div>
+    <p class="fine">Windows · Linux · macOS (experimental) · Android TV · Android · Samsung TVs</p>
+
+    <div class="shot">
+      <video id="demo" src="./demo.mp4" poster="./demo-poster.jpg" autoplay muted loop playsinline preload="metadata"
+             aria-label="Valo in use: the home page, browsing and search, a details page, and playback"></video>
+    </div>
+  </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section id="features">
+    <p class="eyebrow">Features</p>
+    <h2>Everything you need to sit back and watch.</h2>
+    <p class="sub">A proper library experience, without running a heavy server stack.</p>
+    <div class="grid">
+      <div class="card">
+        <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5"/><path d="M12 7v5l3 2"/></svg></div>
+        <h3>Picks up where you left off</h3>
+        <p>Valo remembers your position in every video and plays the next episode automatically.</p>
+      </div>
+      <div class="card">
+        <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg></div>
+        <h3>A real library home</h3>
+        <p>Featured banner, Continue watching, Recently added and genre rows, ready when you open the app.</p>
+      </div>
+      <div class="card">
+        <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></div>
+        <h3>Browse, filter, search</h3>
+        <p>Movie and TV grids with sorting and genre filters, Ctrl+F search, and detail pages with seasons and episodes.</p>
+      </div>
+      <div class="card">
+        <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12l2 2 4-4"/><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg></div>
+        <h3>Built-in server check</h3>
+        <p>Tests reachability, the API, sign-in, library, streaming and artwork, then tells you what metadata is missing.</p>
+      </div>
+      <div class="card">
+        <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></div>
+        <h3>Small and fast</h3>
+        <p>A native app built with Rust, Iced and FFmpeg. No browser engine, no Electron.</p>
+      </div>
+      <div class="card">
+        <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="m10 12 4 2.5-4 2.5z"/></svg></div>
+        <h3>Local files too</h3>
+        <p>Play anything on your disk: drag and drop, use <em>Open local file…</em>, or pass it on the command line.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="serve" class="serve">
+    <p class="eyebrow">Your server, your choice</p>
+    <h2>Three ways to serve your media.</h2>
+    <p class="sub">Use what you already have. Valo adapts to your setup, not the other way round.</p>
+    <div class="grid">
+      <div class="card highlight">
+        <span class="num">OPTION 1 · SIMPLEST</span>
+        <h3>Any plain folder listing</h3>
+        <p>Already sharing a folder with nginx <code>autoindex</code>, Apache or Caddy? Point Valo at it. Titles are worked out from the file names.</p>
+      </div>
+      <div class="card">
+        <span class="num">OPTION 2</span>
+        <h3>The bundled Python server</h3>
+        <p>Run <code>server/valo_server.py</code>. It uses only Python's standard library, so there's nothing to install.</p>
+      </div>
+      <div class="card">
+        <span class="num">OPTION 3</span>
+        <h3>Your own backend</h3>
+        <p>The Valo API is just four routes: info, login, logout and library. Add them to your own app and Valo will talk to it.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="download">
+    <p class="eyebrow">Download</p>
+    <h2>Get Valo for your devices.</h2>
+    <p class="sub" id="release-info">Free and open source. Pick your platform below.</p>
+    <div class="dl">
+      <div class="dl-card" data-os="linux">
+        <strong>Linux <i class="tag">Stable</i></strong>
+        <span class="desc">AppImage, Flatpak, .deb or .tar.gz</span>
+        <div class="files" data-files="linux"><a class="file" href="https://github.com/Okaza03/Valo/releases/latest">Get it from the release page <small>→</small></a></div>
+      </div>
+      <div class="dl-card" data-os="windows">
+        <strong>Windows <i class="tag">Stable</i></strong>
+        <span class="desc">Installer or portable zip</span>
+        <div class="files" data-files="windows"><a class="file" href="https://github.com/Okaza03/Valo/releases/latest">Get it from the release page <small>→</small></a></div>
+      </div>
+      <div class="dl-card" data-os="androidtv">
+        <strong>Android TV <i class="tag">Stable</i></strong>
+        <span class="desc">Install with the Downloader app</span>
+        <div class="files" data-files="androidtv"><a class="file" href="https://github.com/Okaza03/Valo/releases/latest">Get it from the release page <small>→</small></a></div>
+      </div>
+      <div class="dl-card" data-os="android">
+        <strong>Android <i class="tag">Stable</i></strong>
+        <span class="desc">Phones and tablets, with Chromecast</span>
+        <div class="files" data-files="android"><a class="file" href="https://github.com/Okaza03/Valo/releases/latest">Get it from the release page <small>→</small></a></div>
+      </div>
+      <div class="dl-card" data-os="mac">
+        <strong>macOS <i class="tag">Experimental</i></strong>
+        <span class="desc">Apple silicon and Intel</span>
+        <div class="files" data-files="mac"><a class="file" href="https://github.com/Okaza03/Valo/releases/latest">Get it from the release page <small>→</small></a></div>
+      </div>
+      <div class="dl-card" data-os="tizen">
+        <strong>Samsung TV <i class="tag">In progress</i></strong>
+        <span class="desc">Tizen, via TizenBrew</span>
+        <div class="files"><a class="file" href="https://github.com/Okaza03/Valo/tree/main/apps/tizen#readme">Setup guide <small>→</small></a></div>
+      </div>
+    </div>
+    <p class="src">On Linux, the Flatpak repository keeps Valo up to date: <code id="flatpak-cmd">flatpak install --user @BASE@/valo.flatpakref</code></p>
+    <p class="src">Prefer to build it yourself? <code>cargo run --release -p valo</code>. See the <a href="https://github.com/Okaza03/Valo#readme">README</a> for details.</p>
+  </section>
+
+  <section id="why">
+    <div class="why">
+      <div>
+        <p class="eyebrow">Why Valo</p>
+        <h2>Built for people who just want to press play.</h2>
+        <p>Full media servers are great, but sometimes they're more than you need. If your movies already sit in a folder on a home server, you shouldn't have to run a database, transcoder and web app just to watch them.</p>
+        <p>Valo is a lightweight native player that talks to whatever you already have and gets out of the way.</p>
+      </div>
+      <ul>
+        <li><b>→</b> No server stack required. A file listing is enough.</li>
+        <li><b>→</b> Native and lightweight, written in Rust.</li>
+        <li><b>→</b> The same app on desktop, phone and TV.</li>
+        <li><b>→</b> Open source under MIT or Apache-2.0, your choice.</li>
+      </ul>
+    </div>
+  </section>
+
+  <div class="final">
+    <h2>Ready to watch?</h2>
+    <div class="cta">
+      <a class="btn btn-primary" href="#download">Download Valo</a>
+      <a class="btn btn-ghost" href="https://github.com/Okaza03/Valo">★ Star on GitHub</a>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Valo · Dual-licensed MIT / Apache-2.0</span>
+    <span><a href="https://github.com/Okaza03/Valo">GitHub</a> · <a href="https://github.com/Okaza03/Valo/issues">Report an issue</a> · <a href="https://github.com/Okaza03/Valo/releases">Releases</a></span>
+  </div>
+</footer>
   </body>
 </html>
