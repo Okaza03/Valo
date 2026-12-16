@@ -1,5 +1,6 @@
 //! Admin › Upload: pick a movie or series folder on either disk, go into it
-//! (or make a folder), and upload files there. Files go in chunks on a thread
+//! (or make a folder), and upload files there, or a whole folder from this
+//! computer with its subfolders (a series with its seasons, say). Files go in chunks on a thread
 //! of their own, so uploads carry on while the admin looks elsewhere; one that
 //! stopped resumes when the same file is picked into the same folder again.
 //! When a batch is done the server rescans, so the new titles show up.
@@ -53,6 +54,8 @@ pub enum Msg {
     MakeFolder,
     /// Choose files to upload into the folder shown.
     Pick,
+    /// Choose a folder to upload, with what's in it, into the folder shown.
+    PickFolder,
     /// Stop an upload (its key).
     Cancel(u64),
     /// Take finished, failed and stopped uploads off the list.
@@ -80,6 +83,9 @@ struct Entry {
     size: u64,
     root: String,
     path: String,
+    /// The folders at the end of `path` that came with a picked folder: they
+    /// are made on the server before the file goes, `path` being the rest.
+    made: Vec<String>,
     /// "Disk 1 · Movies / Heat (1995)".
     dest: String,
     /// The server's id, once it started.
@@ -224,6 +230,7 @@ impl State {
                 }));
             }
             Msg::Pick => self.pick(client),
+            Msg::PickFolder => self.pick_folder(client),
             Msg::Cancel(key) => {
                 let mut q = self.queue.lock().unwrap();
                 if let Some(e) = q.files.iter_mut().find(|e| e.key == key) {
@@ -253,9 +260,9 @@ impl State {
 
     /// Ask for files and put them on the list, going to the folder shown.
     fn pick(&mut self, client: &Client) {
-        let Some(root) = self.root_info().cloned() else {
+        if self.root_info().is_none() {
             return;
-        };
+        }
         let Some(files) = rfd::FileDialog::new()
             .set_title("Upload to the server")
             .add_filter("Videos, subtitles and images", &EXTENSIONS)
@@ -263,15 +270,49 @@ impl State {
         else {
             return;
         };
+        let files = files.into_iter().map(|f| (f, Vec::new())).collect();
+        self.enqueue(files, 0, client);
+    }
+
+    /// Ask for a folder and put everything in it that can be uploaded on the
+    /// list, keeping its subfolders, into the folder shown.
+    fn pick_folder(&mut self, client: &Client) {
+        if self.root_info().is_none() {
+            return;
+        }
+        let Some(dir) = rfd::FileDialog::new()
+            .set_title("Upload a folder to the server")
+            .pick_folder()
+        else {
+            return;
+        };
+        let Some(top) = dir.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+            return;
+        };
+        let mut files = Vec::new();
+        let mut skipped = 0;
+        walk(&dir, &mut vec![top], &mut files, &mut skipped);
+        files.sort_by(|a, b| (&a.1, &a.0).cmp(&(&b.1, &b.0)));
+        if files.is_empty() {
+            self.queue.lock().unwrap().note = Some((
+                format!("Nothing in {} can be uploaded.", dir.display()),
+                false,
+            ));
+            return;
+        }
+        self.enqueue(files, skipped, client);
+    }
+
+    /// Put `files` (each with the folders under the one shown it goes into)
+    /// on the list and start sending; `skipped` files couldn't go.
+    fn enqueue(&mut self, files: Vec<(PathBuf, Vec<String>)>, skipped: usize, client: &Client) {
+        let Some(root) = self.root_info().cloned() else {
+            return;
+        };
         let rel = self.rel();
         let label = self.label(&root.id);
-        let dest = if rel.is_empty() {
-            label
-        } else {
-            format!("{label} / {rel}")
-        };
         let mut q = self.queue.lock().unwrap();
-        for local in files {
+        for (local, made) in files {
             let Some(name) = local.file_name().map(|n| n.to_string_lossy().into_owned()) else {
                 continue;
             };
@@ -283,6 +324,17 @@ impl State {
             } else {
                 Stage::Waiting
             };
+            let sub = made.join("/");
+            let full = [rel.as_str(), sub.as_str()]
+                .into_iter()
+                .filter(|p| !p.is_empty())
+                .collect::<Vec<_>>()
+                .join("/");
+            let dest = if full.is_empty() {
+                label.clone()
+            } else {
+                format!("{label} / {full}")
+            };
             q.files.push(Entry {
                 key,
                 local,
@@ -290,7 +342,8 @@ impl State {
                 size,
                 root: root.id.clone(),
                 path: rel.clone(),
-                dest: dest.clone(),
+                made,
+                dest,
                 id: None,
                 sent: 0,
                 from: 0,
@@ -299,9 +352,21 @@ impl State {
                 stop: false,
             });
         }
+        if skipped > 0 {
+            q.note = Some((
+                format!(
+                    "Left out {skipped} file{} that can't be uploaded (only videos, \
+                     subtitles and images can).",
+                    if skipped == 1 { "" } else { "s" }
+                ),
+                false,
+            ));
+        }
         if !q.running && q.files.iter().any(|e| e.stage == Stage::Waiting) {
             q.running = true;
-            q.note = None;
+            if skipped == 0 {
+                q.note = None;
+            }
             let (queue, c) = (self.queue.clone(), client.clone());
             std::thread::spawn(move || send_all(&queue, &c));
         }
@@ -379,6 +444,12 @@ impl State {
             Some(Icon::Upload),
             can.then(|| send(Msg::Pick)),
         )]
+        .push(ui::button_with(
+            Btn::Small,
+            "Upload a folder…",
+            Some(Icon::Folder),
+            can.then(|| send(Msg::PickFolder)),
+        ))
         .spacing(10)
         .align_y(Vertical::Center);
         match &self.new_folder {
@@ -848,7 +919,50 @@ fn unfinished_panel<'a>(
 
 /// Send every waiting file, one at a time, then have the server rescan.
 /// Files added meanwhile are sent too.
+/// The files under `dir` that can be uploaded, each with its folders (`at`,
+/// starting with the picked folder's name); hidden files and folders are
+/// left out, and other files counted in `skipped`.
+fn walk(
+    dir: &std::path::Path,
+    at: &mut Vec<String>,
+    files: &mut Vec<(PathBuf, Vec<String>)>,
+    skipped: &mut usize,
+) {
+    let Ok(list) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in list.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        // follows links, like the file picker
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if meta.is_dir() {
+            at.push(name);
+            walk(&path, at, files, skipped);
+            at.pop();
+        } else if uploadable(&name) {
+            files.push((path, at.clone()));
+        } else {
+            *skipped += 1;
+        }
+    }
+}
+
+fn uploadable(name: &str) -> bool {
+    std::path::Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
 fn send_all(queue: &Arc<Mutex<Queue>>, c: &Client) {
+    // the folders made on the server this run: (root, path)
+    let mut made = HashSet::new();
     loop {
         let mut sent = 0;
         loop {
@@ -860,7 +974,7 @@ fn send_all(queue: &Arc<Mutex<Queue>>, c: &Client) {
                 e.stage = Stage::Sending;
                 e.key
             };
-            let outcome = send_one(queue, c, key);
+            let outcome = send_one(queue, c, key, &mut made);
             let mut q = queue.lock().unwrap();
             let Some(e) = q.files.iter_mut().find(|e| e.key == key) else {
                 continue;
@@ -907,8 +1021,13 @@ fn send_all(queue: &Arc<Mutex<Queue>>, c: &Client) {
 }
 
 /// Send one file; false when it was stopped.
-fn send_one(queue: &Arc<Mutex<Queue>>, c: &Client, key: u64) -> Result<bool> {
-    let (local, root, path, name, size) = {
+fn send_one(
+    queue: &Arc<Mutex<Queue>>,
+    c: &Client,
+    key: u64,
+    made: &mut HashSet<(String, String)>,
+) -> Result<bool> {
+    let (local, root, mut path, name, size, folders) = {
         let q = queue.lock().unwrap();
         let Some(e) = q.files.iter().find(|e| e.key == key) else {
             return Ok(false);
@@ -919,8 +1038,22 @@ fn send_one(queue: &Arc<Mutex<Queue>>, c: &Client, key: u64) -> Result<bool> {
             e.path.clone(),
             e.name.clone(),
             e.size,
+            e.made.clone(),
         )
     };
+    // the picked folder's folders, one level at a time
+    for f in folders {
+        let inside = if path.is_empty() {
+            f.clone()
+        } else {
+            format!("{path}/{f}")
+        };
+        if !made.contains(&(root.clone(), inside.clone())) {
+            c.admin_ensure_folder(&root, &path, &f)?;
+            made.insert((root.clone(), inside.clone()));
+        }
+        path = inside;
+    }
     let info = c.admin_start_upload(&root, &path, &name, size)?;
     let mut off = info.offset;
     update(queue, key, |e| {
@@ -1002,5 +1135,50 @@ mod tests {
         assert_eq!(left(30_000_000, 1_000_000.0), "30 s left");
         assert_eq!(left(600_000_000, 1_000_000.0), "11 min left");
         assert_eq!(left(7_200_000_000, 1_000_000.0), "2 h 0 min left");
+    }
+
+    #[test]
+    fn walks_a_folder() {
+        let top = std::env::temp_dir().join(format!("valo-walk-{}", std::process::id()));
+        let show = top.join("Show (2020)");
+        for (f, body) in [
+            ("Season 1/Show.S01E01.mkv", "x"),
+            ("Season 1/Show.S01E01.EN.SRT", "x"),
+            ("Season 1/notes.nfo", "x"),
+            ("Season 2/Show.S02E01.mp4", "x"),
+            ("poster.jpg", "x"),
+            (".hidden/a.mkv", "x"),
+            (".DS_Store", "x"),
+        ] {
+            let p = show.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        }
+        let (mut files, mut skipped) = (Vec::new(), 0);
+        walk(
+            &show,
+            &mut vec!["Show (2020)".into()],
+            &mut files,
+            &mut skipped,
+        );
+        files.sort_by(|a, b| (&a.1, &a.0).cmp(&(&b.1, &b.0)));
+        let got: Vec<(String, String)> = files
+            .iter()
+            .map(|(p, at)| {
+                (
+                    at.join("/"),
+                    p.file_name().unwrap().to_string_lossy().into_owned(),
+                )
+            })
+            .collect();
+        let want = [
+            ("Show (2020)", "poster.jpg"),
+            ("Show (2020)/Season 1", "Show.S01E01.EN.SRT"),
+            ("Show (2020)/Season 1", "Show.S01E01.mkv"),
+            ("Show (2020)/Season 2", "Show.S02E01.mp4"),
+        ];
+        assert_eq!(got, want.map(|(a, b)| (a.to_owned(), b.to_owned())));
+        assert_eq!(skipped, 1); // notes.nfo; hidden files aren't counted
+        std::fs::remove_dir_all(&top).unwrap();
     }
 }
