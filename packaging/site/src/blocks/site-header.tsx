@@ -9,6 +9,7 @@ import { GITHUB } from "@/release"
 
 const links = [
   { id: "features", label: "Features" },
+  { id: "why", label: "Why Valo" },
   { id: "download", label: "Download" },
   { id: "servers", label: "Servers" },
 ]

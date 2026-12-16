@@ -58,7 +58,16 @@ export function SiteFooter() {
           <img src="./valo.svg" alt="" className="size-5" />
           Valo
           <Separator orientation="vertical" className="h-4!" />
-          MIT OR Apache-2.0
+          <span>
+            License:{" "}
+            <a href={`${GITHUB}/blob/main/LICENSE-MIT`} className="underline-offset-4 transition-colors hover:text-foreground hover:underline">
+              MIT
+            </a>{" "}
+            or{" "}
+            <a href={`${GITHUB}/blob/main/LICENSE-APACHE`} className="underline-offset-4 transition-colors hover:text-foreground hover:underline">
+              Apache-2.0
+            </a>
+          </span>
         </span>
         {links.map(([l, h]) => (
           <a key={l} href={h} className="transition-colors hover:text-foreground">
