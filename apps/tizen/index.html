@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<!--
+  Valo for Samsung TVs (Tizen 5.5+, 2020 and newer). TizenBrew loads this page
+  from the latest release through jsDelivr (see README.md); it runs as is, with
+  no build step, so the JavaScript must stay within what Chromium 69 knows
+  (ES2018: no ?. or ??, no class fields). CI checks that.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Valo</title>
+</head>
+<body>
+  <!-- AVPlay draws the video on a plane behind the page; see js/video.js -->
+  <object id="avplayer" type="application/avplayer"></object>
+  <div id="app"></div>
+  <script>
+    // jsDelivr caches each file of the latest release on its own, for up to
+    // 12 hours, so right after a release this page could meet the old
+    // scripts. Everything else comes from the release jsDelivr says is the
+    // latest, by its version, so the files always belong together. Opened
+    // any other way (a test server), the files next to this page are used.
+    (function () {
+      var REPO = "Okaza03/Valo";
+      var viaTizenBrew = location.pathname.indexOf(encodeURIComponent("gh/" + REPO)) >= 0;
+      function start(base, version) {
+        window.VALO_VERSION = version || null;
+        var css = document.createElement("link");
+        css.rel = "stylesheet";
+        css.href = base + "app.css";
+        document.head.appendChild(css);
+        var js = document.createElement("script");
+        js.type = "module";
+        js.src = base + "js/main.js";
+        document.body.appendChild(js);
+      }
+      if (!viaTizenBrew) return start("", null);
+      var done = false;
+      function once(base, version) { if (!done) { done = true; start(base, version); } }
+      var req = new XMLHttpRequest();
+      req.open("GET", "https://data.jsdelivr.com/v1/packages/gh/" + REPO + "/resolved");
+      req.timeout = 5000;
+      req.onload = function () {
+        var v = null;
+        try { v = JSON.parse(req.responseText).version; } catch (e) { /* use the files here */ }
+        if (v) once("https://cdn.jsdelivr.net/gh/" + REPO + "@" + v + "/apps/tizen/", v);
+        else once("", null);
+      };
+      req.onerror = req.ontimeout = function () { once("", null); };
+      req.send();
+    })();
+  </script>
+</body>
+</html>

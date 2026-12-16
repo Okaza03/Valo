@@ -1,0 +1,266 @@
+/*
+ * The desktop app's look, as on Android TV (apps/androidtv ui/Look.kt, ui/Ui.kt).
+ * 1rem is one Android "dp": the screen is 960 of them wide, whatever its pixels.
+ * Chromium 69 lacks flex gaps, the inset shorthand and aspect ratios: CI checks.
+ */
+
+@font-face { font-family: "Noto Sans"; src: url("../valo/assets/fonts/NotoSans-Regular.ttf"); font-weight: 400; }
+@font-face { font-family: "Noto Sans"; src: url("../valo/assets/fonts/NotoSans-Bold.ttf"); font-weight: 700; }
+@font-face { font-family: "Noto Sans"; src: url("../valo/assets/fonts/NotoSans-Black.ttf"); font-weight: 900; }
+@font-face { font-family: "Noto Sans Mono"; src: url("../valo/assets/fonts/NotoSansMono-Medium.ttf"); font-weight: 500; }
+
+:root {
+  --bg: #121317;
+  --surface: #191a1f;
+  --surface-hi: #222329;
+  --line: #2c2d33;
+  --line-hi: #565860;
+  --accent: #4a7cf7;
+  --text: #ececee;
+  --muted: #8b8d94;
+  --ink: #0e0f12;
+  --error: #ff786e;
+  --ok: #62c88a;
+  --gold: #e8c46a;
+  --teal: #6ecdbe;
+  --edge: 48rem;
+}
+
+html { font-size: calc(100vw / 960); }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); }
+body {
+  font-family: "Noto Sans", sans-serif; font-size: 16rem; color: var(--text);
+  -webkit-font-smoothing: antialiased; cursor: none;
+}
+/* while a video plays, AVPlay's picture shows through the page */
+body.playing, body.playing #app { background: transparent; }
+#avplayer { position: fixed; left: 0; top: 0; width: 100%; height: 100%; }
+#app { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: var(--bg); }
+
+* { box-sizing: border-box; }
+img { display: block; }
+.layer { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+.screen { overflow: hidden; }
+:focus { outline: none; }
+
+/* ---------------------------------------------------------------- text */
+
+.mono {
+  font-family: "Noto Sans Mono", monospace; font-weight: 500; text-transform: uppercase;
+  letter-spacing: 0.14em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.muted { color: var(--muted); }
+.error { color: var(--error); font-size: 15rem; margin-top: 16rem; white-space: pre-wrap; }
+.clamp { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+.one { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ------------------------------------------------------------- buttons */
+
+/* Focus turns a button white with dark text and makes it grow and glow. */
+.btn {
+  display: inline-flex; align-items: center; height: 40rem; padding: 0 18rem;
+  border-radius: 2rem; border: 1rem solid var(--line-hi); background: rgba(0, 0, 0, 0.24);
+  color: var(--text); font-family: "Noto Sans Mono", monospace; font-weight: 500;
+  font-size: 13rem; letter-spacing: 1.8rem; text-transform: uppercase; white-space: nowrap;
+  transition: transform 0.12s, box-shadow 0.12s; vertical-align: middle;
+}
+.btn.primary, .btn.selected { background: #fff; color: var(--ink); border-color: transparent; }
+.btn.disabled { opacity: 0.5; }
+.btn:focus { background: #fff; color: var(--ink); border-color: transparent; transform: scale(1.08);
+  box-shadow: 0 0 10rem rgba(255, 255, 255, 0.55); }
+.btns > * { margin-right: 12rem; }
+.btns > *:last-child { margin-right: 0; }
+
+.tab {
+  display: inline-flex; align-items: center; height: 32rem; padding: 0 10rem; border-radius: 1rem;
+  font-family: "Noto Sans Mono", monospace; font-size: 12rem; letter-spacing: 1.6rem;
+  text-transform: uppercase; white-space: nowrap; margin-right: 6rem; transition: transform 0.12s;
+}
+.tab.selected, .tab:focus { background: #fff; color: var(--ink); }
+.tab:focus { transform: scale(1.08); box-shadow: 0 0 10rem rgba(255, 255, 255, 0.55); }
+
+/* A field shows as a box; OK turns it into a real input and opens the keyboard. */
+.field-label { font-size: 12rem; color: var(--muted); margin-bottom: 6rem; }
+.field {
+  display: block; width: 100%; height: 48rem; padding: 0 14rem; line-height: 46rem;
+  border: 1rem solid var(--line-hi); border-radius: 2rem; background: #16171b;
+  color: var(--text); font: inherit; font-size: 18rem; white-space: nowrap; overflow: hidden;
+}
+.field:focus { border: 2rem solid var(--text); padding: 0 13rem; }
+.field .hint { color: var(--muted); }
+input.field { outline: none; }
+
+/* ---------------------------------------------------------------- cards */
+
+.card { flex: none; margin-right: 16rem; }
+.card .art {
+  position: relative; width: 100%; border-radius: 6rem; overflow: hidden; background: var(--surface);
+  transition: transform 0.12s;
+}
+.card .art > img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
+.card:focus .art { transform: scale(1.05); box-shadow: 0 0 0 2rem var(--text); }
+.card .title { margin: 8rem 2rem 0; font-size: 14rem; color: rgba(236, 236, 238, 0.85); }
+.card:focus .title { color: var(--text); }
+.card .sub { margin: 0 2rem; font-size: 12rem; color: var(--muted); }
+.card .play {
+  display: none; position: absolute; left: 50%; top: 50%; width: 48rem; height: 48rem; margin: -24rem 0 0 -24rem;
+  border-radius: 50%; background: rgba(0, 0, 0, 0.63); color: #fff; font-size: 20rem;
+  text-align: center; line-height: 48rem; padding-left: 3rem;
+}
+.card:focus .play { display: block; }
+
+.placeholder { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+.placeholder::after {
+  content: ""; position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+  background: linear-gradient(transparent 50%, rgba(0, 0, 0, 0.55));
+}
+.placeholder span {
+  position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); padding: 8rem;
+  text-align: center; color: #fff; font-size: 14rem; font-weight: 700; z-index: 1;
+}
+
+.bar { position: absolute; left: 8rem; right: 8rem; bottom: 5rem; height: 4rem; border-radius: 2rem;
+  background: rgba(255, 255, 255, 0.27); overflow: hidden; }
+.bar > div { height: 100%; background: var(--accent); }
+
+/* The desktop app's "WATCHED" sash across the top right corner. */
+.sash { position: absolute; right: 0; top: 0; width: 34rem; height: 34rem; }
+.sash div {
+  position: absolute; left: 50%; top: 50%; width: 90rem; height: 14rem; margin: -7rem 0 0 -45rem;
+  transform: rotate(45deg); background: var(--accent); color: #fff; font-size: 7.5rem; font-weight: 700;
+  letter-spacing: 0.5rem; text-align: center; line-height: 14rem;
+}
+
+/* The red MOVING band while an admin moves a title's files. */
+.moving { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.5); overflow: hidden; }
+.moving div {
+  position: absolute; left: -50%; width: 200%; top: 50%; height: 26%; margin-top: -13%;
+  transform: rotate(-30deg); background: #d4202b; color: #fff; font-weight: 900;
+  border-top: 2rem solid #d4202b; display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 0 6rem rgba(0, 0, 0, 0.6); font-size: 17rem;
+}
+
+/* ------------------------------------------------------------ the pages */
+
+.backdrop { position: absolute; right: 0; top: 0; width: 72%; height: 75%; z-index: 0; }
+.backdrop img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
+.backdrop::before, .backdrop::after { content: ""; position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+.backdrop::before { background: linear-gradient(to right, var(--bg), rgba(18, 19, 23, 0.35) 45%, transparent); z-index: 1; }
+.backdrop::after { background: linear-gradient(transparent 50%, var(--bg)); z-index: 1; }
+
+.topbar { position: relative; display: flex; align-items: center; height: 44rem; margin: 20rem var(--edge) 4rem; z-index: 2; }
+.topbar .name { font-size: 19rem; font-weight: 900; letter-spacing: 0.76rem; max-width: 300rem; }
+.topbar .sep { width: 1rem; height: 28rem; background: var(--line); margin: 0 10rem 0 14rem; }
+.topbar .spacer { flex: 1; }
+.avatar {
+  display: inline-flex; align-items: center; justify-content: center; width: 34rem; height: 34rem;
+  border-radius: 50%; background: var(--accent); color: var(--text); font-weight: 900; font-size: 17rem;
+  transition: transform 0.12s;
+}
+.avatar:focus { transform: scale(1.12); box-shadow: 0 0 0 2rem #fff, 0 0 10rem rgba(255, 255, 255, 0.55); }
+
+/* vertical lists scroll by script (see focus.js): no scrollbars */
+.vscroll { position: relative; overflow: hidden; }
+.hscroll { display: flex; overflow: hidden; padding: 6rem var(--edge) 4rem; }
+.rows > section { margin-bottom: 24rem; }
+.row-title { margin: 0 var(--edge) 10rem; font-size: 13rem; }
+.row-title .count { color: var(--muted); margin-left: 10rem; }
+
+.hero { position: relative; height: 190rem; padding: 8rem 0 0 var(--edge); z-index: 1; }
+.hero .logo { height: 80rem; max-width: 320rem; object-fit: contain; object-position: left center; }
+.hero h1 { margin: 0; font-size: 32rem; font-weight: 700; width: 55%; -webkit-line-clamp: 2; }
+.hero .meta { margin-top: 10rem; color: var(--muted); font-size: 15rem; }
+.hero .overview { margin-top: 10rem; width: 50%; font-size: 15rem; -webkit-line-clamp: 3; }
+
+/* ------------------------------------------------------------- dialogs */
+
+.center { display: flex; align-items: center; justify-content: center; }
+.panel { width: 520rem; }
+.panel h1 { margin: 0; font-size: 32rem; font-weight: 700; }
+.panel .lead { margin: 8rem 0 32rem; font-size: 16rem; color: var(--muted); }
+.panel .gap { height: 16rem; }
+.panel .gap-lg { height: 24rem; }
+
+.menu-back { background: rgba(0, 0, 0, 0.35); }
+.menu {
+  position: absolute; min-width: 250rem; padding: 6rem; border-radius: 4rem;
+  background: var(--surface); border: 1rem solid var(--line);
+}
+.menu .item { display: block; height: 36rem; line-height: 36rem; padding: 0 10rem; border-radius: 2rem; font-size: 15rem; white-space: nowrap; }
+.menu .item:focus { background: #fff; color: var(--ink); }
+.menu .divider { height: 1rem; margin: 6rem 0; background: var(--line); }
+.menu .head { padding: 6rem 10rem; }
+
+/* --------------------------------------------------------- who's watching */
+
+.profiles { text-align: center; }
+.profiles h1 { margin: 0; font-size: 40rem; font-weight: 900; }
+.tiles { display: flex; justify-content: center; margin: 40rem 0 36rem; }
+.tile { width: 150rem; margin: 0 14rem; }
+.tile .sq {
+  width: 150rem; height: 150rem; border-radius: 12rem; display: flex; align-items: center; justify-content: center;
+  color: #fff; font-size: 60rem; font-weight: 900; transition: transform 0.12s;
+}
+.tile:focus .sq { transform: scale(1.1); box-shadow: 0 0 0 3rem var(--text); }
+.tile .nm { margin-top: 12rem; font-size: 17rem; font-weight: 700; }
+.tile .tags { margin-top: 4rem; font-size: 11rem; color: var(--muted); }
+.tile .tags.kids { color: var(--ok); }
+.pin { display: flex; justify-content: center; margin: 24rem 0; }
+.pin div { width: 56rem; height: 64rem; margin: 0 8rem; border: 2rem solid var(--line-hi); border-radius: 4rem;
+  font-size: 32rem; line-height: 60rem; }
+.pin div.on { border-color: var(--text); }
+.keypad { display: grid; grid-template-columns: repeat(3, 72rem); grid-gap: 10rem; justify-content: center; }
+.keypad .btn { justify-content: center; height: 52rem; font-size: 20rem; padding: 0; }
+
+/* -------------------------------------------------------------- details */
+
+.details-top { width: 55%; padding: 0 var(--edge); }
+.details-top .kicker { font-size: 12rem; color: rgba(236, 236, 238, 0.65); }
+.details-top h1 { margin: 10rem 0 0; font-size: 40rem; font-weight: 700; }
+.details-top .logo { margin-top: 10rem; height: 100rem; max-width: 400rem; object-fit: contain; object-position: left center; }
+.details-top .meta { margin-top: 12rem; color: var(--muted); font-size: 16rem; }
+.details-top .overview { margin-top: 12rem; font-size: 16rem; -webkit-line-clamp: 5; }
+.details-top .credit { margin-top: 8rem; color: var(--muted); font-size: 14rem; }
+.details-top .actions { display: flex; align-items: center; margin-top: 24rem; }
+.details-top .actions > * { margin-right: 12rem; }
+.status { color: var(--gold); font-size: 13rem; margin-left: 6rem; white-space: nowrap; }
+.ep-info { margin: 16rem var(--edge) 0; width: 60%; }
+.ep-info .m { color: var(--gold); font-size: 13rem; }
+.ep-info .t { margin-top: 4rem; font-size: 18rem; font-weight: 700; }
+.ep-info .o { margin-top: 4rem; color: var(--muted); font-size: 14rem; -webkit-line-clamp: 3; }
+
+/* --------------------------------------------------------------- player */
+
+.player { background: transparent; }
+.player video { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: #000; }
+.player .top {
+  position: absolute; left: 0; right: 0; top: 0; padding: 28rem var(--edge) 40rem;
+  background: linear-gradient(rgba(0, 0, 0, 0.7), transparent); transition: opacity 0.2s;
+}
+.player .top .t { font-size: 24rem; font-weight: 700; color: #fff; }
+.player .top .e { font-size: 16rem; color: rgba(255, 255, 255, 0.8); }
+.player .bottom {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 60rem var(--edge) 32rem;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.75)); transition: opacity 0.2s;
+}
+.player.hidden-hud .top, .player.hidden-hud .bottom { opacity: 0; }
+.seek { display: flex; align-items: center; font-family: "Noto Sans Mono", monospace; font-size: 14rem; color: #fff; }
+.seek .track { flex: 1; height: 4rem; margin: 0 16rem; background: rgba(255, 255, 255, 0.3); border-radius: 2rem; position: relative; }
+.seek .done { position: absolute; left: 0; top: 0; height: 100%; background: var(--accent); border-radius: 2rem; }
+.seek .knob { position: absolute; top: 50%; width: 14rem; height: 14rem; margin: -7rem 0 0 -7rem; border-radius: 50%; background: #fff; }
+.player .controls { margin-top: 18rem; display: flex; justify-content: center; }
+.player .controls .btn { margin: 0 6rem; }
+.player .msg { position: absolute; left: 50%; top: 50%; width: 640rem; margin-left: -320rem; transform: translateY(-50%); }
+.player .msg .error { font-size: 18rem; margin: 0 0 12rem; }
+.spinner {
+  position: absolute; left: 50%; top: 50%; width: 48rem; height: 48rem; margin: -24rem 0 0 -24rem;
+  border: 4rem solid rgba(255, 255, 255, 0.25); border-top-color: #fff; border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.toast {
+  position: absolute; left: 50%; bottom: 40rem; transform: translateX(-50%); padding: 12rem 20rem;
+  background: var(--surface-hi); border: 1rem solid var(--line); border-radius: 4rem; font-size: 15rem; z-index: 10;
+}
+.seek .track:focus .knob { transform: scale(1.5); box-shadow: 0 0 10rem rgba(255, 255, 255, 0.7); }
