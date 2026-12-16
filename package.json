@@ -1,13 +1,29 @@
 {
   "name": "valo",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "private": true,
   "description": "Valo for Samsung TVs. This file is also how changesets (.changeset/) counts versions; the app's real version is in Cargo.toml",
   "appName": "Valo",
   "packageType": "app",
   "appPath": "apps/tizen/index.html",
   "keys": [
-    "MediaPlayPause", "MediaPlay", "MediaPause", "MediaStop", "MediaFastForward", "MediaRewind",
-    "MediaTrackNext", "MediaTrackPrevious", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"
+    "MediaPlayPause",
+    "MediaPlay",
+    "MediaPause",
+    "MediaStop",
+    "MediaFastForward",
+    "MediaRewind",
+    "MediaTrackNext",
+    "MediaTrackPrevious",
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9"
   ]
 }

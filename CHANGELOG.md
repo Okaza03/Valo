@@ -1,5 +1,13 @@
 # valo
 
+## 0.14.1
+
+### Patch Changes
+
+- c87047c: Mac: a single click works again. The window kept shifting a little all the time, which made many clicks go missing, so buttons often needed a second click.
+- bc85d3f: A Samsung TV app (Tizen, 2020 and newer), installed through TizenBrew: sign-in, profiles, Home, the details pages and the player, made for the remote. The rest of the Android TV app follows. The Python test server now allows cross-origin requests and takes `?access_token=` like the PHP server.
+- de0ad2f: Admin › Upload can upload a whole folder, with its subfolders: a series with its seasons, say, or a movie folder with its subtitles and artwork. The folders are made on the server as they go.
+
 ## 0.14.0
 
 ### Minor Changes
