@@ -1,6 +1,6 @@
 {
   "name": "valo",
-  "version": "0.14.1",
+  "version": "0.14.2",
   "private": true,
   "description": "Valo for Samsung TVs. This file is also how changesets (.changeset/) counts versions; the app's real version is in Cargo.toml",
   "appName": "Valo",
