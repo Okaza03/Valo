@@ -394,7 +394,7 @@ fn installer(arch: Arch, test: bool) -> Res {
 
 /// macOS: Valo.app in a disk image, target/dist/valo-vX.Y.Z-macos-<arch>.dmg.
 /// Unsigned (ad-hoc signature only), so Gatekeeper asks before the first run.
-/// Needs rsvg-convert (`brew install librsvg`) for the icon.
+/// Needs resvg (`cargo install resvg`) for the icon.
 fn dmg() -> Res {
     let r = root();
     // FFmpeg and the app target the same oldest macOS as the Info.plist
@@ -420,10 +420,10 @@ fn dmg() -> Res {
     for px in [16, 32, 128, 256, 512] {
         for (scale, suffix) in [(1, ""), (2, "@2x")] {
             let size = (px * scale).to_string();
-            sh(Command::new("rsvg-convert")
-                .args(["-w", &size, "-h", &size, "-o"])
-                .arg(iconset.join(format!("icon_{px}x{px}{suffix}.png")))
-                .arg(r.join("packaging/valo.svg")))?;
+            sh(Command::new("resvg")
+                .args(["--width", &size, "--height", &size])
+                .arg(r.join("packaging/valo.svg"))
+                .arg(iconset.join(format!("icon_{px}x{px}{suffix}.png"))))?;
         }
     }
     fs::create_dir_all(app.join("Resources"))?;

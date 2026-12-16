@@ -54,11 +54,26 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Homebrew has no Intel (x86_64) bottles any more, so on Intel it builds
+      # from source: librsvg and meson pulled in 34 formulae and hung the job
+      # for 6 hours. Only nasm and pkgconf come from brew (no dependencies,
+      # quick to build); meson and ninja from pip, the icon renderer from cargo.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
       - name: System deps
-        run: brew install nasm pkg-config meson ninja librsvg
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+        run: |
+          brew install nasm pkgconf
+          pip install meson ninja
 
       - name: Rust
-        run: rustup update stable --no-self-update
+        run: |
+          rustup update stable --no-self-update
+          cargo install resvg --locked
 
       # static, so the app needs no libdav1d.dylib
       - name: Static dav1d
