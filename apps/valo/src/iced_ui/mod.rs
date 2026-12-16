@@ -25,7 +25,7 @@ mod widgets;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use iced::keyboard::{self, key::Named, Key, Modifiers};
 use iced::widget::{column, container, operation, row, space};
@@ -181,6 +181,11 @@ struct App {
     size: Size,
     fullscreen: bool,
     maximized: bool,
+    /// Mac: when to ask whether the window is maximized, once resizing has
+    /// settled. winit asks macOS by giving the window a title bar for a moment,
+    /// which moves it; asking on every move and resize kept the window moving
+    /// for good, and clicks that landed meanwhile were lost.
+    max_check_at: Option<Instant>,
     /// The window's last size and place while neither maximized nor fullscreen.
     placed: (Option<Size>, Option<Point>),
     /// Discord Rich Presence.
@@ -210,6 +215,9 @@ enum Modal {
     MacExperimental,
 }
 
+/// Mac: how long after the last resize to ask whether the window is maximized.
+const MAC_MAX_CHECK: Duration = Duration::from_millis(300);
+
 #[derive(Clone, Debug)]
 pub enum Message {
     WindowId(Option<window::Id>),
@@ -238,6 +246,8 @@ pub enum Message {
     MouseNav(bool),
     Window(window::Event),
     Maximized(bool),
+    /// Mac: time to ask whether the window is maximized (see `max_check_at`).
+    MaxCheck,
     OpenFiles,
     Drag,
     ToggleMaximize,
@@ -269,6 +279,7 @@ impl App {
             stage: Stage::Setup(setup),
             pending_check: None,
             maximized: cfg.window.is_some_and(|w| w.maximized),
+            max_check_at: None,
             cfg,
             progress: Progress::load(),
             audio: AudioOut::new(),
@@ -375,7 +386,12 @@ impl App {
         } else {
             Subscription::none()
         };
-        Subscription::batch([keys, escape, mouse_nav, window, ticks, system, extra])
+        let max_check = if self.max_check_at.is_some() {
+            iced::time::every(Duration::from_millis(100)).map(|_| Message::MaxCheck)
+        } else {
+            Subscription::none()
+        };
+        Subscription::batch([keys, escape, mouse_nav, window, ticks, system, extra, max_check])
     }
 
     fn set_fullscreen(&mut self, on: bool) -> Task<Message> {
@@ -583,11 +599,20 @@ impl App {
                     if !self.fullscreen {
                         self.placed.0 = Some(s);
                     }
+                    if cfg!(target_os = "macos") {
+                        self.max_check_at = Some(Instant::now() + MAC_MAX_CHECK);
+                        return Task::none();
+                    }
                     self.check_maximized()
                 }
                 window::Event::Moved(p) => {
                     if !self.fullscreen {
                         self.placed.1 = Some(p);
+                    }
+                    // moving doesn't maximize a window, and on a Mac the
+                    // check itself moves it (see max_check_at)
+                    if cfg!(target_os = "macos") {
+                        return Task::none();
                     }
                     self.check_maximized()
                 }
@@ -618,6 +643,13 @@ impl App {
             }
             Message::OpenFiles => self.handle(Action::OpenFiles),
             Message::Drag => self.window.map_or_else(Task::none, window::drag),
+            Message::MaxCheck => match self.max_check_at {
+                Some(t) if Instant::now() >= t => {
+                    self.max_check_at = None;
+                    self.check_maximized()
+                }
+                _ => Task::none(),
+            },
             Message::ToggleMaximize => self.window.map_or_else(Task::none, window::toggle_maximize),
             Message::Minimize => self
                 .window
