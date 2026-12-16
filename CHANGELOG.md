@@ -1,5 +1,11 @@
 # valo
 
+## 0.14.2
+
+### Patch Changes
+
+- 17f88af: Admin › Upload no longer starts a library sync when uploads finish; syncs only run when you start one from the dashboard.
+
 ## 0.14.1
 
 ### Patch Changes
