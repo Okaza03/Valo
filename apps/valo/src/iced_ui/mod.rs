@@ -215,6 +215,13 @@ enum Modal {
     MacExperimental,
 }
 
+/// `VALO_TRACE_INPUT=1`: print clicks, focus changes and the messages they
+/// lead to on stderr, for finding out why a click did nothing.
+fn trace_input() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VALO_TRACE_INPUT").is_some_and(|v| v != "0"))
+}
+
 /// Mac: how long after the last resize to ask whether the window is maximized.
 const MAC_MAX_CHECK: Duration = Duration::from_millis(300);
 
@@ -391,7 +398,27 @@ impl App {
         } else {
             Subscription::none()
         };
-        Subscription::batch([keys, escape, mouse_nav, window, ticks, system, extra, max_check])
+        let trace = if trace_input() {
+            event::listen_with(|e, status, _| {
+                if matches!(
+                    e,
+                    iced::Event::Mouse(
+                        iced::mouse::Event::ButtonPressed(_)
+                            | iced::mouse::Event::ButtonReleased(_)
+                            | iced::mouse::Event::CursorEntered
+                            | iced::mouse::Event::CursorLeft
+                    ) | iced::Event::Window(window::Event::Focused | window::Event::Unfocused)
+                ) {
+                    eprintln!("[input] {e:?} {status:?}");
+                }
+                None
+            })
+        } else {
+            Subscription::none()
+        };
+        Subscription::batch([
+            keys, escape, mouse_nav, window, ticks, system, extra, max_check, trace,
+        ])
     }
 
     fn set_fullscreen(&mut self, on: bool) -> Task<Message> {
@@ -435,6 +462,10 @@ impl App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        if trace_input() && !matches!(message, Message::Tick | Message::Watch(watch::Msg::Tick)) {
+            let m = format!("{message:?}");
+            eprintln!("[message] {}", m.chars().take(160).collect::<String>());
+        }
         let task = match message {
             Message::WindowId(id) => {
                 self.window = id;
