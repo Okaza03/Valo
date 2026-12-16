@@ -1761,6 +1761,21 @@ def make_handler(
             if not path.startswith(("/media/", "/art/", "/api/admin/logs")):
                 log(f"{self.address_string()} {fmt % args}")
 
+        # The Samsung TV app (apps/tizen) is a web page served from the TV
+        # itself, so the browser asks before every cross-origin request.
+        # Sign-in is a bearer token, never a cookie, so any origin may ask.
+        def end_headers(self):
+            self.send_header("Access-Control-Allow-Origin", "*")
+            super().end_headers()
+
+        def do_OPTIONS(self):
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, Range")
+            self.send_header("Access-Control-Max-Age", "86400")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def send_json(self, obj, status=200):
             body = json.dumps(obj).encode()
             self.send_response(status)
@@ -1773,7 +1788,10 @@ def make_handler(
             h = self.headers.get("Authorization", "")
             if h.startswith("Bearer "):
                 return h[7:]
-            return parse_qs(urlparse(self.path).query).get("token", [None])[0]
+            # <video> and <img> can't send the header: ?token= (desktop casting)
+            # or ?access_token= (the TV app, as the Laravel server takes it)
+            q = parse_qs(urlparse(self.path).query)
+            return (q.get("access_token") or q.get("token") or [None])[0]
 
         def authorized(self):
             return not users.users or self.token() in users.tokens

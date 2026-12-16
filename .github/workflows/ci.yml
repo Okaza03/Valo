@@ -70,3 +70,31 @@ jobs:
           cache-dependency-path: packaging/site/package-lock.json
       - working-directory: packaging/site
         run: npm ci && npm run build
+
+  # the Samsung TV app runs as written on Chromium 69 (Tizen 5.5, 2020 TVs):
+  # its JavaScript must parse as ES2018 and its CSS skip what 69 lacks
+  tizen:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: JavaScript is ES2018 (no ?. or ??, no class fields)
+        run: |
+          for f in $(find apps/tizen -name '*.js'); do
+            npx --yes acorn@8 --ecma2018 --module --silent "$f" || { echo "::error file=$f::not ES2018"; exit 1; }
+          done
+      - name: CSS has no flex gap, inset or aspect-ratio
+        run: |
+          if grep -nE '(^|[^-])gap:|(^|[^-])inset:|aspect-ratio' apps/tizen/*.css; then
+            echo "::error::Chromium 69 doesn't know these: use margins, left/top/right/bottom and padding-top"
+            exit 1
+          fi
+      - name: TizenBrew finds the app
+        run: |
+          node -e '
+            const p = require("./package.json");
+            if (p.packageType !== "app" || !p.appName) throw new Error("package.json needs packageType \"app\" and appName");
+            require("fs").accessSync(p.appPath);
+          '
