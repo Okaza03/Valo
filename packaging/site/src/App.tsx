@@ -5,6 +5,7 @@ import { Features, Specs } from "@/blocks/features"
 import { Hero } from "@/blocks/hero"
 import { Servers } from "@/blocks/servers"
 import { SiteHeader } from "@/blocks/site-header"
+import { Why } from "@/blocks/why"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { useRelease } from "@/downloads"
@@ -20,6 +21,7 @@ export default function App() {
           <Hero rel={rel} />
           <Specs />
           <Features />
+          <Why />
           <Download rel={rel} />
           <Servers />
           <Closing />

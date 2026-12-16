@@ -315,7 +315,7 @@ export function Download({ rel }: { rel: ReleaseInfo }) {
       <div className="pointer-events-none absolute top-40 left-1/2 -z-10 h-[520px] w-[900px] -translate-x-1/2 rounded-full bg-primary/10 blur-[140px]" />
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
         <SectionHeading index="02" kicker="Download" title={<>Get Valo, <em className="text-primary">free.</em></>}>
-          For Windows, Linux, Android TV and Android phones.
+          For Windows, Linux, macOS, Android TV and Android phones.
           {rel.version && (
             <>
               {" "}

@@ -2,14 +2,32 @@
 
 <img src="packaging/valo.svg" alt="Valo" width="96">
 
-**A small, fast video player for your own media library.**
+**A fast, native player for your media library.**<br>
+Point it at a folder on nginx or Caddy and start watching. No media server required.
 
 [![CI](https://github.com/Okaza03/Valo/actions/workflows/ci.yml/badge.svg)](https://github.com/Okaza03/Valo/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/Okaza03/Valo?sort=semver&color=brightgreen)](https://github.com/Okaza03/Valo/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Okaza03/Valo/total)](https://github.com/Okaza03/Valo/releases)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
+<br>
+
+<img src="docs/media/demo.gif" alt="Valo: the home page, browsing and search, a details page, and playback" width="900">
+
+<sub>The home page, browsing and search, a details page, and playback. The library in the clip is made up for the demo.</sub>
+
 </div>
+
+<table>
+  <tr>
+    <td><img src="docs/media/home.jpg" alt="Home: the featured banner and Continue watching"></td>
+    <td><img src="docs/media/movies.jpg" alt="Movies: a grid with filters, sorting and genres"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/media/details.jpg" alt="A movie's details page"></td>
+    <td><img src="docs/media/player.jpg" alt="The player with its controls"></td>
+  </tr>
+</table>
 
 A desktop video player and media-library client (Rust, Iced, FFmpeg).
 
