@@ -2872,6 +2872,17 @@ impl Client {
         Ok(v["path"].as_str().unwrap_or(name).to_owned())
     }
 
+    /// Make the folder `name` in `path` of `root`, unless it's there already.
+    pub fn admin_ensure_folder(&self, root: &str, path: &str, name: &str) -> Result<()> {
+        match self
+            .admin("POST", "upload/folders")
+            .send_json(serde_json::json!({ "root": root, "path": path, "name": name }))
+        {
+            Ok(_) | Err(crate::net::Error::Status(409, _)) => Ok(()),
+            Err(e) => Err(admin_err(e)),
+        }
+    }
+
     /// The uploads the server hasn't finished.
     pub fn admin_uploads(&self) -> Result<Vec<UploadInfo>> {
         self.admin_json("uploads")
