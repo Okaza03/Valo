@@ -3,7 +3,8 @@
 //! computer with its subfolders (a series with its seasons, say). Files go in chunks on a thread
 //! of their own, so uploads carry on while the admin looks elsewhere; one that
 //! stopped resumes when the same file is picked into the same folder again.
-//! When a batch is done the server rescans, so the new titles show up.
+//! Nothing syncs by itself afterwards: the new titles show up once the admin
+//! runs a sync from the dashboard.
 use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
@@ -992,25 +993,21 @@ fn send_all(queue: &Arc<Mutex<Queue>>, c: &Client) {
                 Err(err) => Stage::Failed(format!("{err:#}")),
             };
         }
-        let note = (sent > 0).then(|| match c.admin_rescan() {
-            Ok(_) => (
+        let note = (sent > 0).then(|| {
+            (
                 format!(
-                    "Uploaded {sent} file{}. The server is adding them to the library; \
-                     new titles show up in a minute or two.",
+                    "Uploaded {sent} file{}. They show up in the library after a sync: \
+                     run Rescan library or a sync on the dashboard when you're ready.",
                     if sent == 1 { "" } else { "s" }
                 ),
                 true,
-            ),
-            Err(e) => (
-                format!("Uploaded, but the rescan failed ({e:#}). Run Rescan on the dashboard."),
-                false,
-            ),
+            )
         });
         let mut q = queue.lock().unwrap();
         if note.is_some() {
             q.note = note;
         }
-        // picked while the rescan ran: go on
+        // picked meanwhile: go on
         if q.files.iter().any(|e| e.stage == Stage::Waiting) {
             continue;
         }

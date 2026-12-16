@@ -4,7 +4,7 @@
 
 The Admin page's _Upload_ section lets an admin put movies and episodes on the server from the desktop app. It shows the server's movie and series folders on every disk side by side, each with its free space. The admin picks one, goes into the folder they want (or makes one, e.g. `Heat.1995`, or `Dark` then `Season 01`), and chooses files to upload there.
 
-Files go in chunks, one file at a time, on a thread of their own, so the admin can look at other pages meanwhile; the sidebar counts the uploads still going. Each file shows how far it got, its speed and the time left, and can be stopped. A dropped connection is retried. When a batch is done the app runs [`POST /api/admin/rescan`](admin.md#post-apiadminrescan), so the new titles show up in the library.
+Files go in chunks, one file at a time, on a thread of their own, so the admin can look at other pages meanwhile; the sidebar counts the uploads still going. Each file shows how far it got, its speed and the time left, and can be stopped. A dropped connection is retried. Uploading starts no sync: the new titles show up once the admin runs one from the dashboard ([`POST /api/admin/rescan`](admin.md#post-apiadminrescan) or a sync).
 
 If Valo closes mid-upload, what arrived stays on the server. Picking the same file (same name and size) into the same folder again carries on from there. The section lists the server's unfinished uploads with a _Delete_ button for ones nobody will finish.
 
