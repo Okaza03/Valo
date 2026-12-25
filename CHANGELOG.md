@@ -1,5 +1,16 @@
 # valo
 
+## 0.15.0
+
+### Minor Changes
+
+- 9d6b502: Admin › Upload: rename and delete files and folders on the server, from the ⋮ menu next to each. A renamed title keeps its details and watch progress. Needs a server that supports it.
+- 7daa310: Valo installs on Samsung TVs as its own app, from a computer with TizenBrew Installer, just like TizenBrew itself. After that it updates by itself from each release. It still works as a module inside TizenBrew.
+
+### Patch Changes
+
+- 7daa310: Samsung TVs: moving around the menus is much smoother and uses far less memory, which could close the app on older TVs. Only the artwork on and near the screen is loaded. 2019 TVs (Tizen 5.0) are now supported.
+
 ## 0.14.2
 
 ### Patch Changes
