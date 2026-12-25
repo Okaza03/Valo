@@ -121,8 +121,8 @@ impl Section {
                  TMDB, see what changed, and how sharp the library's images are."
             }
             Section::Upload => {
-                "Upload movies and episodes into a folder on either disk. The server adds \
-                 them to the library when they're done."
+                "Upload movies and episodes into a folder on either disk, and rename or \
+                 delete the files and folders there."
             }
             Section::Collections => {
                 "Group titles like the Batman films, so A to Z keeps them together, oldest first."
@@ -583,6 +583,7 @@ impl State {
                 }
             }
             Msg::Upload(m) => {
+                self.menu = None;
                 if let Some(job) = self.upload.update(m, client) {
                     self.run(client, job);
                 }
