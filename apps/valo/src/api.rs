@@ -876,6 +876,8 @@ pub struct UploadFolders {
     pub roots: Vec<UploadRoot>,
     /// The largest chunk the server takes at once, in bytes.
     pub chunk_size: u64,
+    /// The server can rename and delete what's in the folders.
+    pub manage: bool,
     /// The root and folder (relative to it, "" for the root) listed.
     pub root: Option<String>,
     pub path: String,
@@ -2883,6 +2885,47 @@ impl Client {
         }
     }
 
+    /// Rename the file or folder `path` of `root`; its new path, and what the
+    /// server has to say about it, if anything.
+    pub fn admin_rename_file(
+        &self,
+        root: &str,
+        path: &str,
+        name: &str,
+    ) -> Result<(String, Option<String>)> {
+        let r = self
+            .admin("PATCH", "upload/item")
+            .timeout(Duration::from_secs(120))
+            .send_json(serde_json::json!({ "root": root, "path": path, "name": name }))
+            .map_err(admin_err)?;
+        let v: Value = r.into_json().unwrap_or(Value::Null);
+        let path = match v["path"].as_str() {
+            Some(p) => p.to_owned(),
+            None => match path.rsplit_once('/') {
+                Some((dir, _)) => format!("{dir}/{name}"),
+                None => name.to_owned(),
+            },
+        };
+        Ok((path, v["note"].as_str().map(str::to_owned)))
+    }
+
+    /// Delete the file or folder `path` of `root` for good, a folder with
+    /// everything in it.
+    pub fn admin_delete_file(&self, root: &str, path: &str) -> Result<()> {
+        self.admin(
+            "DELETE",
+            &format!(
+                "upload/item?root={}&path={}",
+                encode_segment(root),
+                encode_segment(path)
+            ),
+        )
+        .timeout(Duration::from_secs(120))
+        .call()
+        .map_err(admin_err)?;
+        Ok(())
+    }
+
     /// The uploads the server hasn't finished.
     pub fn admin_uploads(&self) -> Result<Vec<UploadInfo>> {
         self.admin_json("uploads")
@@ -3710,6 +3753,7 @@ mod tests {
         assert_eq!(f.files[0].size, 42);
         let bare: UploadFolders = serde_json::from_str(r#"{"roots":[],"chunk_size":1}"#).unwrap();
         assert!(bare.root.is_none() && bare.folders.is_empty());
+        assert!(!bare.manage, "an older server can't rename or delete");
         let u: UploadInfo = serde_json::from_str(
             r#"{"id":"abc","root":"series-0","path":"Dark/Season 01","filename":"e1.mkv",
                 "size":10,"offset":4,"chunk_size":8,"by":"boss","started_at":"2026-11-21T10:00:00+00:00"}"#,

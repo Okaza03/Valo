@@ -8,6 +8,8 @@ Files go in chunks, one file at a time, on a thread of their own, so the admin c
 
 If Valo closes mid-upload, what arrived stays on the server. Picking the same file (same name and size) into the same folder again carries on from there. The section lists the server's unfinished uploads with a _Delete_ button for ones nobody will finish.
 
+Each file and folder has a _⋮_ menu with _Rename_ and _Delete…_, on a server that says it can (`manage`, below). Deleting asks first, and is for good.
+
 ## The folders
 
 Every movie and series folder the server is set up with is a _root_ (on the Valo Laravel server: `MOVIES_DIR` and `MOVIES_DIRS`, `SERIES_DIR` and `SERIES_DIRS`). The app only browses and uploads inside them, by a path relative to the root. The server must refuse any path that leaves its root: `..`, hidden names, and symlinks pointing elsewhere.
@@ -26,6 +28,7 @@ Without `root`, just the roots. With it, also what's in the folder `path` of tha
     { "id": "series-0", "kind": "series", "disk": "Disk 2", "path": "/media/series", "…": "…" }
   ],
   "chunk_size": 16777216,
+  "manage": true,
   "root": "series-0",
   "path": "Dark",
   "folders": [{ "name": "Season 01" }, { "name": "Season 02" }],
@@ -41,6 +44,7 @@ Without `root`, just the roots. With it, also what's in the folder `path` of tha
 | `free_bytes`, `total_bytes` | the disk's free and total space                                          |
 | `writable`   | the server can write there; the app doesn't offer to upload when it can't               |
 | `chunk_size` | the largest chunk the server takes in one request, in bytes                             |
+| `manage`     | the server can [rename and delete](#renaming-and-deleting); without it the app doesn't offer to |
 
 `404` when the root or folder isn't there, `422` when the path isn't allowed.
 
@@ -51,6 +55,32 @@ Without `root`, just the roots. With it, also what's in the folder `path` of tha
 ```
 
 Makes the folder `name` in `path`. `201` with `{ "root": "series-1", "path": "Severance" }`; `409` when it's already there, `422` for a name with a slash or a leading dot.
+
+## Renaming and deleting
+
+Both take the `path` of a file or folder inside the root, and follow the same rules as browsing: nothing outside the root, no hidden names, and never the root itself. A symlink is renamed or deleted itself; the server must not follow it and delete what it points to.
+
+Answer `409` while an upload is going into the folder, and `404` with a message when the file or folder isn't there any more.
+
+### `PATCH /api/admin/upload/item`
+
+```json
+{ "root": "movies-0", "path": "Heat.1995/Heat.1995.1080p.mkv", "name": "Heat.1995.2160p.mkv" }
+```
+
+`200` with the new path, and optionally a `note` the app shows after "Renamed … to …":
+
+```json
+{ "root": "movies-0", "path": "Heat.1995/Heat.1995.2160p.mkv", "note": null }
+```
+
+`409` when the new name is taken, `422` for a name that isn't allowed. The app keeps a file's ending; a server should refuse to change it to something that can't be uploaded.
+
+The title should keep its details and everyone's watch progress. The Laravel server points the library at the new name right away. It names a movie's or episode's own folder after its video, so renaming one renames the other: `path` then has the new folder too, and the app goes there. When it can't tell what a file is any more (a season folder renamed, or an episode given another number), `note` asks for a sync.
+
+### `DELETE /api/admin/upload/item?root=<id>&path=<file or folder>`
+
+Deletes it from the disk, a folder with everything in it. `204`. The titles whose files are gone leave the library, with their watch progress. `500` with a message when some of it couldn't be deleted.
 
 ## Uploading a file
 

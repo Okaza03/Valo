@@ -3,6 +3,7 @@
 //! computer with its subfolders (a series with its seasons, say). Files go in chunks on a thread
 //! of their own, so uploads carry on while the admin looks elsewhere; one that
 //! stopped resumes when the same file is picked into the same folder again.
+//! What's in the folders can also be renamed and deleted.
 //! Nothing syncs by itself afterwards: the new titles show up once the admin
 //! runs a sync from the dashboard.
 use std::collections::HashSet;
@@ -20,7 +21,9 @@ use super::super::details::gap;
 use super::super::profile::Remote;
 use super::super::{spin_secs, Msg as LMsg};
 use super::ui::{self, caps, mono, panel};
-use super::{not_set_up, Cx, Done, JobFn, Msg as AMsg, Section};
+use super::{
+    danger_button, more_menu, needs_note, not_set_up, Cx, Done, JobFn, Msg as AMsg, Section,
+};
 use crate::api::{self, Chunk, Client, UploadFolders, UploadInfo, UploadRoot};
 use crate::iced_ui::icon::{self, Icon};
 use crate::iced_ui::style::{self, c};
@@ -53,6 +56,13 @@ pub enum Msg {
     /// Open (`Some`) or close the new folder field, or type in it.
     NewFolder(Option<String>),
     MakeFolder,
+    /// Open the name field of a file or folder in the one shown, or close it.
+    Rename(Option<Edit>),
+    RenameText(String),
+    SaveName,
+    /// Ask before deleting a file or folder in the one shown (its name).
+    ConfirmDelete(Option<String>),
+    Delete,
     /// Choose files to upload into the folder shown.
     Pick,
     /// Choose a folder to upload, with what's in it, into the folder shown.
@@ -64,6 +74,40 @@ pub enum Msg {
     /// Delete an unfinished upload on the server (its id).
     Forget(String),
 }
+
+/// A file or folder getting a new name. A file's ending isn't up for editing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Edit {
+    /// Its name now.
+    name: String,
+    text: String,
+    /// ".mkv"; empty for a folder.
+    ending: String,
+}
+
+impl Edit {
+    fn new(name: &str, folder: bool) -> Self {
+        let (text, ending) = match name.rfind('.') {
+            Some(i) if !folder && i > 0 => name.split_at(i),
+            _ => (name, ""),
+        };
+        Self {
+            name: name.to_owned(),
+            text: text.to_owned(),
+            ending: ending.to_owned(),
+        }
+    }
+
+    /// The new name, when there is one to save.
+    fn result(&self) -> Option<String> {
+        let text = self.text.trim();
+        let new = format!("{text}{}", self.ending);
+        (!text.is_empty() && new != self.name).then_some(new)
+    }
+}
+
+/// A folder that has another name now: (root, old path, new path).
+type Moved = (String, String, String);
 
 #[derive(Clone, Debug, PartialEq)]
 enum Stage {
@@ -120,6 +164,10 @@ pub struct State {
     path: Vec<String>,
     filter: String,
     new_folder: Option<String>,
+    rename: Option<Edit>,
+    confirm_delete: Option<String>,
+    /// The folder shown got another name along with a file in it.
+    moved: Arc<Mutex<Option<Moved>>>,
     unfinished: Remote<Vec<UploadInfo>>,
     queue: Arc<Mutex<Queue>>,
     /// The batch count last seen.
@@ -149,7 +197,27 @@ impl State {
         self.path.join("/")
     }
 
+    /// A name in the folder shown, as a path in the root.
+    fn inside(&self, name: &str) -> String {
+        join(&self.rel(), name)
+    }
+
+    /// Whether files are on their way into the folder `path`, or one in it.
+    fn receiving(&self, path: &str) -> bool {
+        let q = self.queue.lock().unwrap();
+        q.files.iter().any(|e| {
+            matches!(e.stage, Stage::Waiting | Stage::Sending | Stage::Finishing)
+                && Some(&e.root) == self.root.as_ref()
+                && within(&join(&e.path, &e.made.join("/")), path)
+        })
+    }
+
     pub fn work(&mut self, client: &Client, login: &mut bool) {
+        if let Some((root, from, to)) = self.moved.lock().unwrap().take() {
+            if self.root.as_ref() == Some(&root) && self.rel() == from {
+                self.path = to.split('/').map(str::to_owned).collect();
+            }
+        }
         let batches = self.queue.lock().unwrap().batches;
         if batches != self.batches {
             self.batches = batches;
@@ -200,6 +268,8 @@ impl State {
         self.path = path;
         self.filter.clear();
         self.new_folder = None;
+        self.rename = None;
+        self.confirm_delete = None;
         // a wrong place shouldn't stick
         self.folders.error = None;
     }
@@ -228,6 +298,54 @@ impl State {
                 return Some(Box::new(move |c: &Client| {
                     let path = c.admin_make_folder(&root, &rel, &name)?;
                     Ok(Done::msg(format!("Made the folder {path}.")))
+                }));
+            }
+            Msg::Rename(e) => {
+                self.rename = e;
+                self.confirm_delete = None;
+            }
+            Msg::RenameText(s) => {
+                if let Some(e) = &mut self.rename {
+                    e.text = s;
+                }
+            }
+            Msg::SaveName => {
+                let new = self.rename.as_ref()?.result()?;
+                let old = self.rename.take()?.name;
+                let root = self.root.clone()?;
+                let (dir, path) = (self.rel(), self.inside(&old));
+                let moved = self.moved.clone();
+                return Some(Box::new(move |c: &Client| {
+                    let (now, note) = c.admin_rename_file(&root, &path, &new)?;
+                    // a video's own folder can get a new name with it
+                    let now_in = now.rsplit_once('/').map_or("", |(d, _)| d);
+                    if now_in != dir {
+                        *moved.lock().unwrap() = Some((root, dir, now_in.to_owned()));
+                    }
+                    let mut msg = format!("Renamed {old} to {new}.");
+                    if let Some(n) = note {
+                        msg = format!("{msg} {n}");
+                    }
+                    Ok(Done {
+                        library: true,
+                        ..Done::msg(msg)
+                    })
+                }));
+            }
+            Msg::ConfirmDelete(name) => {
+                self.confirm_delete = name;
+                self.rename = None;
+            }
+            Msg::Delete => {
+                let name = self.confirm_delete.take()?;
+                let root = self.root.clone()?;
+                let path = self.inside(&name);
+                return Some(Box::new(move |c: &Client| {
+                    c.admin_delete_file(&root, &path)?;
+                    Ok(Done {
+                        library: true,
+                        ..Done::msg(format!("Deleted {name}."))
+                    })
                 }));
             }
             Msg::Pick => self.pick(client),
@@ -326,11 +444,7 @@ impl State {
                 Stage::Waiting
             };
             let sub = made.join("/");
-            let full = [rel.as_str(), sub.as_str()]
-                .into_iter()
-                .filter(|p| !p.is_empty())
-                .collect::<Vec<_>>()
-                .join("/");
+            let full = join(&rel, &sub);
             let dest = if full.is_empty() {
                 label.clone()
             } else {
@@ -522,7 +636,7 @@ impl State {
             col = col.push(muted("This folder is empty."));
         }
         for d in hits.iter().take(SHOW) {
-            col = col.push(folder_row(&d.name, w));
+            col = col.push(self.item(cx, folder_row(&d.name), &d.name, true, f, w));
         }
         if hits.len() > SHOW {
             col = col.push(muted_owned(format!(
@@ -534,23 +648,123 @@ impl State {
             col = col.push(muted("No folder here matches."));
         }
         for file in f.files.iter().take(SHOW) {
-            col = col.push(
-                container(
-                    row![
-                        text(file.name.clone())
-                            .size(13.5)
-                            .color(style::MUTED())
-                            .width(Length::Fill),
-                        mono(&size(file.size), 11.5).color(style::MUTED()),
-                    ]
-                    .spacing(12)
-                    .align_y(Vertical::Center),
-                )
-                .padding(Padding::default().left(26.0).top(3.0).bottom(3.0))
-                .width(w),
-            );
+            let line = container(
+                row![
+                    text(file.name.clone())
+                        .size(13.5)
+                        .color(style::MUTED())
+                        .width(Length::Fill),
+                    mono(&size(file.size), 11.5).color(style::MUTED()),
+                ]
+                .spacing(12)
+                .align_y(Vertical::Center),
+            )
+            .padding(Padding::default().left(26.0).top(3.0).bottom(3.0))
+            .width(Length::Fill)
+            .into();
+            col = col.push(self.item(cx, line, &file.name, false, f, w));
+        }
+        if !f.manage && !(f.folders.is_empty() && f.files.is_empty()) {
+            col = col.push(gap(10.0)).push(needs_note(
+                "Renaming and deleting files here needs a newer version of the server.",
+                Section::Upload,
+            ));
         }
         panel(col)
+    }
+
+    /// A file's or folder's line with its "⋮" menu, and under it the new name
+    /// or the question before deleting.
+    fn item<'a>(
+        &'a self,
+        cx: &Cx<'a>,
+        line: Element<'a, LMsg>,
+        name: &str,
+        folder: bool,
+        f: &UploadFolders,
+        w: f32,
+    ) -> Element<'a, LMsg> {
+        let writable = self.root_info().is_some_and(|r| r.writable);
+        if !f.manage || !writable {
+            return container(line).width(w).into();
+        }
+        // uploads find their folder by its name; a video can take its folder along
+        let receiving = if folder {
+            self.receiving(&self.inside(name))
+        } else {
+            self.receiving(&self.rel())
+        };
+        let busy = cx.busy || receiving;
+        let key = format!("file:{name}");
+        let menu = more_menu(
+            key.clone(),
+            cx.menu == Some(key.as_str()),
+            vec![
+                ("Rename", send(Msg::Rename(Some(Edit::new(name, folder))))),
+                ("Delete…", send(Msg::ConfirmDelete(Some(name.to_owned())))),
+            ],
+            busy,
+        );
+        let mut col = column![row![container(line).width(Length::Fill), menu]
+            .spacing(8)
+            .padding([2, 0])
+            .align_y(Vertical::Center)]
+        .width(w);
+        if let Some(e) = self.rename.as_ref().filter(|e| e.name == name) {
+            let ok = !busy && e.result().is_some();
+            let mut field = row![container(
+                text_input("New name", &e.text)
+                    .on_input(|s| send(Msg::RenameText(s)))
+                    .on_submit_maybe(ok.then(|| send(Msg::SaveName)))
+                    .size(14)
+                    .padding([7, 10])
+                    .style(super::super::profile::field_style),
+            )
+            .width(Length::Fill)]
+            .spacing(8)
+            .align_y(Vertical::Center);
+            if !e.ending.is_empty() {
+                field = field.push(text(e.ending.clone()).size(14).color(style::MUTED()));
+            }
+            field = field
+                .push(ui::button_with(
+                    Btn::Small,
+                    "Save name",
+                    None,
+                    ok.then(|| send(Msg::SaveName)),
+                ))
+                .push(ui::button_with(
+                    Btn::Small,
+                    "Cancel",
+                    None,
+                    Some(send(Msg::Rename(None))),
+                ));
+            col = col.push(under(field));
+        }
+        if self.confirm_delete.as_deref() == Some(name) {
+            let what = if folder {
+                format!("Delete {name} and everything in it from the server? This can't be undone.")
+            } else {
+                format!("Delete {name} from the server? This can't be undone.")
+            };
+            col = col.push(under(
+                column![
+                    text(what).size(14),
+                    row![
+                        danger_button("Delete", (!busy).then(|| send(Msg::Delete))),
+                        ui::button_with(
+                            Btn::Small,
+                            "Cancel",
+                            None,
+                            Some(send(Msg::ConfirmDelete(None)))
+                        ),
+                    ]
+                    .spacing(10),
+                ]
+                .spacing(8),
+            ));
+        }
+        col.into()
     }
 
     /// "Disk 1 · Movies / Heat (1995) / Subs", each part a way back up.
@@ -572,6 +786,29 @@ impl State {
 
 fn send(m: Msg) -> LMsg {
     LMsg::Admin(AMsg::Upload(m))
+}
+
+/// "Dark" and "Season 01" -> "Dark/Season 01"; either can be empty.
+fn join(dir: &str, name: &str) -> String {
+    match (dir, name) {
+        ("", p) | (p, "") => p.to_owned(),
+        _ => format!("{dir}/{name}"),
+    }
+}
+
+/// Whether `path` is the folder `dir` or in it.
+fn within(path: &str, dir: &str) -> bool {
+    dir.is_empty()
+        || path
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// What a line's menu opens, lined up with its name.
+fn under<'a>(content: impl Into<Element<'a, LMsg>>) -> Element<'a, LMsg> {
+    container(content)
+        .padding(Padding::default().left(26.0).top(4.0).bottom(12.0))
+        .into()
 }
 
 fn muted<'a>(t: &'static str) -> Element<'a, LMsg> {
@@ -721,7 +958,7 @@ fn crumb<'a>(t: String, active: bool, depth: usize) -> Element<'a, LMsg> {
 }
 
 /// A folder to go into.
-fn folder_row<'a>(name: &str, w: f32) -> Element<'a, LMsg> {
+fn folder_row<'a>(name: &str) -> Element<'a, LMsg> {
     button(
         row![
             icon::icon(Icon::Folder, style::MUTED(), 15.0),
@@ -730,7 +967,7 @@ fn folder_row<'a>(name: &str, w: f32) -> Element<'a, LMsg> {
         .spacing(10)
         .align_y(Vertical::Center),
     )
-    .width(w)
+    .width(Length::Fill)
     .padding([5, 4])
     .style(|_, s| button::Style {
         text_color: if matches!(s, button::Status::Hovered) {
@@ -1132,6 +1369,31 @@ mod tests {
         assert_eq!(left(30_000_000, 1_000_000.0), "30 s left");
         assert_eq!(left(600_000_000, 1_000_000.0), "11 min left");
         assert_eq!(left(7_200_000_000, 1_000_000.0), "2 h 0 min left");
+    }
+
+    #[test]
+    fn new_names() {
+        let mut e = Edit::new("Heat.1995.mkv", false);
+        assert_eq!((e.text.as_str(), e.ending.as_str()), ("Heat.1995", ".mkv"));
+        assert_eq!(e.result(), None, "nothing changed");
+        e.text = " Heat (1995) ".into();
+        assert_eq!(e.result().as_deref(), Some("Heat (1995).mkv"));
+        e.text = "  ".into();
+        assert_eq!(e.result(), None);
+        // a folder's dots aren't an ending
+        assert_eq!(Edit::new("Heat.1995", true).ending, "");
+        assert_eq!(Edit::new("README", false).text, "README");
+    }
+
+    #[test]
+    fn paths() {
+        assert_eq!(join("", "Dark"), "Dark");
+        assert_eq!(join("Dark", ""), "Dark");
+        assert_eq!(join("Dark", "Season 01"), "Dark/Season 01");
+        assert!(within("Dark/Season 01", "Dark"));
+        assert!(within("Dark", "Dark"));
+        assert!(!within("Dark Matter", "Dark"));
+        assert!(within("Dark", ""));
     }
 
     #[test]
