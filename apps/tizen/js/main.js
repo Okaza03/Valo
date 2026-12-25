@@ -178,3 +178,5 @@ registerKeys();
 // the TV's player loads in the background while the app connects
 loadWebapis();
 model.start();
+// tells the installed app's start page (packaging/tizen/index.html) that this version runs
+window.valoReady = true;

@@ -89,6 +89,13 @@ export function homeScreen(model) {
     const first = document.querySelector("#app .rows .card");
     return first ? first.dataset.k : "bar/home";
   }, same);
+  // opened before focus had rested: nothing more to load for this page now
+  const hidden = page.hidden;
+  page.hidden = () => {
+    clearTimeout(resting);
+    hidden.call(page);
+  };
+  page.destroy = () => clearTimeout(resting);
   // Continue watching shows up once progress arrives (or after watching
   // something). Focus stays on the row you were on, which puts the new row
   // out of view above it: the list goes back to the top to show it, as on Android.

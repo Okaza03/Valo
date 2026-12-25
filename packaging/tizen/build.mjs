@@ -25,6 +25,10 @@ const CERTS_SHA256 = "446aa52f249205f4ad573173b02c9c38aa5de0316028b77dd189e44fd5
 const CA_PASSWORD = "tizencertificatefordevelopercaroqkfwk";
 const DISTRIBUTOR_PASSWORD = "tizenpkcs12passfordsigner";
 
+// Out of the environment at once: npx and esbuild have no business with the key.
+const AUTHOR = process.env.VALO_TIZEN_AUTHOR;
+delete process.env.VALO_TIZEN_AUTHOR;
+
 const run = (cmd, args, opts) => execFileSync(cmd, args, { stdio: ["ignore", "pipe", "inherit"], ...opts });
 
 // ---------------------------------------------------------------- the files
@@ -151,7 +155,7 @@ function main(args) {
     assemble(out, version);
     if (args[0] !== "--unsigned") {
       const certs = sdkCertificates(tmp);
-      let author = process.env.VALO_TIZEN_AUTHOR;
+      let author = AUTHOR;
       if (!author) {
         console.log("::warning::VALO_TIZEN_AUTHOR isn't set; the Samsung TV app is signed with a throwaway author key");
         author = newAuthor(certs, tmp);

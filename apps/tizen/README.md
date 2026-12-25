@@ -20,7 +20,7 @@ Reinstalling the package is only needed if a release says so.
 
 ### Inside TizenBrew instead
 
-If you have TizenBrew on the TV, Valo also runs as a module in it: press the **green** button (or go to *Module manager*), choose *Add GitHub module* and enter `Okaza03/Valo`. It updates the same way. The two don't share their sign-in.
+If you have TizenBrew on the TV, Valo also runs as a module in it: press the **green** button (or go to *Module manager*), choose *Add GitHub module* and enter `Okaza03/Valo`. It runs the latest release each time you open it, and needs internet to start. The two don't share their sign-in.
 
 ## The server
 

@@ -28,6 +28,12 @@ export function focus(el) {
   const row = rowOf(el);
   if (row) wake(row);
   el.focus({ preventScroll: true });
+  // Chromium 63 doesn't know preventScroll and scrolls the page itself: undone,
+  // or it would add up with where the tracks go
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    if (p.scrollLeft) p.scrollLeft = 0;
+    if (p.scrollTop) p.scrollTop = 0;
+  }
   reveal(el);
 }
 

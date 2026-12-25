@@ -73,6 +73,8 @@ export function art(url, media, later) {
   if (!url) return null;
   const img = later ? lazy(h("img", { alt: "" }), media(url)) : h("img", { src: media(url), alt: "" });
   img.addEventListener("error", () => { img.style.visibility = "hidden"; });
+  // a card's is loaded again when it comes back near the screen
+  img.addEventListener("load", () => { img.style.visibility = ""; });
   if (!moving.art.has(url)) return img;
   return [img, h("div", { class: "moving" }, h("div", null, "MOVING"))];
 }

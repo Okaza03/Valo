@@ -7,7 +7,7 @@
 
   Installed TVs keep this page, so every later release must still have
   apps/tizen/app.css and apps/tizen/js/main.js, and main.js must still find
-  #app and #avplayer. Chromium 63 (Tizen 5.0) has to understand it.
+  #app and #avplayer, and set window.valoReady once it has started. Chromium 63 (Tizen 5.0) has to understand it.
 -->
 <html lang="en">
 <head>
@@ -85,10 +85,10 @@
               started = true;
               clearTimeout(slow);
               // it came, but doesn't run on this TV
-              if (!window.valo) reloadPackaged();
+              if (!window.valoReady) reloadPackaged();
             }, fallBack);
         }, fallBack);
-        var slow = setTimeout(function () { if (!window.valo) reloadPackaged(); }, 20000);
+        var slow = setTimeout(function () { if (!window.valoReady) reloadPackaged(); }, 20000);
         function fallBack() {
           clearTimeout(slow);
           css.remove();
