@@ -6,7 +6,7 @@ The Samsung TV app (Tizen 5.0 and newer, so 2019 TVs onwards). It is made for th
 
 Valo installs as its own app, from a computer on the same network, exactly like TizenBrew does. You need the computer only this once.
 
-1. On the TV, open **Apps** and type `12345` on the remote. Turn **Developer mode** on, enter your computer's IP address as **Host PC IP**, choose OK, and restart the TV (hold the power button until it restarts).
+1. On the TV, open **Apps** and type `12345` on the remote. Turn **Developer mode** on, enter your computer's IP address as **Host PC IP**, choose OK, and restart the TV (hold the power button until it restarts). If TizenBrew is on the TV, `127.0.0.1` is there now: put it back after installing Valo, and restart again, to keep using TizenBrew.
 2. On the computer, download and run [TizenBrew Installer](https://github.com/reisxd/TizenBrewInstaller/releases/latest), and connect it to the TV's IP address.
 3. Choose to install from GitHub and enter `Okaza03/Valo`. (Or download `valo-vX.Y.Z-samsungtv.wgt` from the [latest release](https://github.com/Okaza03/Valo/releases/latest) and install that file.)
 4. On Tizen 7 and newer (2023 TVs, and older ones updated to it) the installer asks you to sign in to a Samsung account first: those TVs only take apps signed for them. Then install again.
