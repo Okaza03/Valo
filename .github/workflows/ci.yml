@@ -71,8 +71,8 @@ jobs:
       - working-directory: packaging/site
         run: npm ci && npm run build
 
-  # the Samsung TV app runs as written on Chromium 69 (Tizen 5.5, 2020 TVs):
-  # its JavaScript must parse as ES2018 and its CSS skip what 69 lacks
+  # the Samsung TV app runs as written on Chromium 63 (Tizen 5.0, 2019 TVs):
+  # its JavaScript must parse as ES2018 and its CSS skip what 63 lacks
   tizen:
     runs-on: ubuntu-24.04
     steps:
@@ -88,7 +88,7 @@ jobs:
       - name: CSS has no flex gap, inset or aspect-ratio
         run: |
           if grep -nE '(^|[^-])gap:|(^|[^-])inset:|aspect-ratio' apps/tizen/*.css; then
-            echo "::error::Chromium 69 doesn't know these: use margins, left/top/right/bottom and padding-top"
+            echo "::error::Chromium 63 doesn't know these: use margins, left/top/right/bottom and padding-top"
             exit 1
           fi
       - name: TizenBrew finds the app
@@ -98,3 +98,5 @@ jobs:
             if (p.packageType !== "app" || !p.appName) throw new Error("package.json needs packageType \"app\" and appName");
             require("fs").accessSync(p.appPath);
           '
+      - name: The installable package builds
+        run: node packaging/tizen/build.mjs --unsigned

@@ -1,7 +1,7 @@
 // A movie's or series' page: artwork, details, play buttons and My list; for
 // series the seasons and their episodes; then "You might also like"
 // (apps/androidtv ui/Details.kt). Cast, crew and file details come later.
-import { h, button, card, metaLine, art, fmtRuntime, seasonLabel, epCode, dateLong } from "../dom.js";
+import { h, button, card, scroller, metaLine, art, fmtRuntime, seasonLabel, epCode, dateLong } from "../dom.js";
 import { Page, menu } from "../ui.js";
 import { inProgress, isWatched, fraction } from "../model.js";
 import { listItem } from "./home.js";
@@ -62,7 +62,7 @@ export function detailsScreen(model, s) {
     // ---- seasons and episodes
     if (series) {
       if (item.seasons.length > 1) {
-        sections.push(h("section", null, h("div", { class: "hscroll", "data-sk": "seasons", "data-row": "1" },
+        sections.push(h("section", null, scroller("hscroll", { "data-sk": "seasons", "data-row": "1" },
           item.seasons.map((x, i) => {
             const b = button("season/" + i, seasonLabel(x), () => { season = i; shownEp = null; page.update(); }, { selected: i === season });
             b.style.marginRight = "8rem";
@@ -85,7 +85,7 @@ export function detailsScreen(model, s) {
       };
       sections.push(h("section", null,
         h("div", { class: "row-title mono" }, seasonLabel(sn), h("span", { class: "count" }, String(sn.episodes.length))),
-        h("div", { class: "hscroll", "data-sk": "eps/" + season, "data-row": "1" }, sn.episodes.map(ep => {
+        scroller("hscroll", { "data-sk": "eps/" + season, "data-row": "1" }, sn.episodes.map(ep => {
           const e = model.entry(ep.id);
           const sub = ["E" + ep.number];
           if (ep.duration > 0) sub.push(fmtRuntime(ep.duration));
@@ -111,13 +111,13 @@ export function detailsScreen(model, s) {
     if (similar.length) {
       sections.push(h("section", null,
         h("div", { class: "row-title mono" }, "You might also like"),
-        h("div", { class: "hscroll", "data-sk": "similar", "data-row": "1" }, similar.map(i => posterCard(model, i, media)))));
+        scroller("hscroll", { "data-sk": "similar", "data-row": "1" }, similar.map(i => posterCard(model, i, media)))));
     }
 
     const bd = item.backdrop || item.poster;
     return h("div", { class: "layer" },
       bd ? h("div", { class: "backdrop" }, art(bd, media)) : null,
-      h("div", { class: "vscroll rows", "data-sk": "details", "data-top": "24", style: "height:100%;padding-top:var(--edge)" }, sections));
+      scroller("vscroll rows details", { "data-sk": "details", "data-top": "24" }, sections));
   }
 
   const page = new Page(build, () => {

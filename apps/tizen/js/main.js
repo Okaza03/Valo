@@ -62,6 +62,7 @@ function render() {
     // back to a screen: drawn again (progress may have changed), focus where it was
     if (!fresh) page.draw();
     page.shown();
+    if (s.name === "player") screens.forEach(p => { if (p !== page && p.release) p.release(); });
   } else {
     page.update();
   }

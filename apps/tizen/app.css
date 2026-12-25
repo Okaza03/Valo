@@ -1,7 +1,7 @@
 /*
  * The desktop app's look, as on Android TV (apps/androidtv ui/Look.kt, ui/Ui.kt).
  * 1rem is one Android "dp": the screen is 960 of them wide, whatever its pixels.
- * Chromium 69 lacks flex gaps, the inset shorthand and aspect ratios: CI checks.
+ * Chromium 63 (2019 TVs) lacks flex gaps, the inset shorthand and aspect ratios: CI checks.
  */
 
 @font-face { font-family: "Noto Sans"; src: url("../valo/assets/fonts/NotoSans-Regular.ttf"); font-weight: 400; }
@@ -93,10 +93,8 @@ input.field { outline: none; }
 /* ---------------------------------------------------------------- cards */
 
 .card { flex: none; margin-right: 16rem; }
-.card .art {
-  position: relative; width: 100%; border-radius: 6rem; overflow: hidden; background: var(--surface);
-  transition: transform 0.12s;
-}
+/* no transition on the growing: on a 2019 TV it makes every move stutter */
+.card .art { position: relative; width: 100%; border-radius: 6rem; overflow: hidden; background: var(--surface); }
 .card .art > img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
 .card:focus .art { transform: scale(1.05); box-shadow: 0 0 0 2rem var(--text); }
 .card .title { margin: 8rem 2rem 0; font-size: 14rem; color: rgba(236, 236, 238, 0.85); }
@@ -159,10 +157,13 @@ input.field { outline: none; }
 }
 .avatar:focus { transform: scale(1.12); box-shadow: 0 0 0 2rem #fff, 0 0 10rem rgba(255, 255, 255, 0.55); }
 
-/* vertical lists scroll by script (see focus.js): no scrollbars */
-.vscroll { position: relative; overflow: hidden; }
-.hscroll { display: flex; overflow: hidden; padding: 6rem var(--edge) 4rem; }
-.rows > section { margin-bottom: 24rem; }
+/* rows and lists scroll by script, by moving their track (see focus.js) */
+.vscroll, .hscroll { position: relative; overflow: hidden; }
+.track { position: relative; transition: transform 0.16s ease-out; will-change: transform; }
+.hscroll > .track { display: inline-flex; vertical-align: top; min-width: 100%; padding: 6rem var(--edge) 4rem; }
+.details { height: 100%; }
+.details > .track { padding-top: var(--edge); }
+.rows > .track > section { margin-bottom: 24rem; }
 .row-title { margin: 0 var(--edge) 10rem; font-size: 13rem; }
 .row-title .count { color: var(--muted); margin-left: 10rem; }
 

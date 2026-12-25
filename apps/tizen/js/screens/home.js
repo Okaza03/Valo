@@ -1,16 +1,24 @@
 // The home page: the focused title's artwork and details on top, rows of
 // titles below, in the order the server's admin picked. Hold OK on a card
 // for its menu (apps/androidtv ui/Home.kt).
-import { h, card, metaLine, art } from "../dom.js";
+import { h, card, metaLine, art, scroller, moving } from "../dom.js";
 import { Page, topBar, menu } from "../ui.js";
 import { focused, scrollNow } from "../focus.js";
+
+/** Focus stays on a card this long before the page's top shows its title. */
+const HERO_REST_MS = 250;
 
 export function homeScreen(model) {
   let focusedItem = null;
   const media = u => model.client.media(u);
 
-  // the hero and backdrop follow focus without redrawing the rows
-  let hero, backdrop;
+  // the hero and backdrop follow focus without redrawing the rows, once focus
+  // rests on a title: a backdrop can be 4K, too much to load for each card passed
+  let hero, backdrop, resting;
+  function heroSoon(item) {
+    clearTimeout(resting);
+    resting = setTimeout(() => showHero(item), HERO_REST_MS);
+  }
   function showHero(item) {
     if (!hero || item === focusedItem) return;
     focusedItem = item;
@@ -26,28 +34,41 @@ export function homeScreen(model) {
     hero.appendChild(h("div", { class: "overview clamp" }, item.overview));
   }
 
+  // what the page was last drawn from: coming back to it, or a sync that
+  // changed nothing here, needn't make hundreds of cards again
+  let rows = [], drawn = null;
+  function same() {
+    rows = model.homeRows(model.library);
+    const now = {
+      library: model.library, moving: moving.art,
+      rest: JSON.stringify([model.shownName, model.client.name, rows], (k, v) => (k === "item" ? undefined : v)),
+    };
+    const is = !!drawn && drawn.library === now.library && drawn.moving === now.moving && drawn.rest === now.rest;
+    drawn = now;
+    return is;
+  }
+
   function build() {
-    const lib = model.library;
-    const rows = model.homeRows(lib);
+    clearTimeout(resting);
     hero = h("div", { class: "hero" });
     backdrop = h("div", { class: "backdrop" });
     const keep = focusedItem;
     focusedItem = null;
-    const list = h("div", { class: "vscroll rows", "data-sk": "home", style: "flex:1" },
+    const list = scroller("vscroll rows", { "data-sk": "home", style: "flex:1" }, [
       rows.length ? null : h("div", { class: "muted", style: "margin:0 var(--edge);font-size:18rem" }, "No movies or series were found on this server."),
       rows.map(row => h("section", null,
         h("div", { class: "row-title mono" }, row.title),
-        h("div", { class: "hscroll", "data-sk": "row/" + row.title, "data-row": "1" },
+        scroller("hscroll", { "data-sk": "row/" + row.title, "data-row": "1" },
           row.cards.map(c => {
             const el = card(c.key, media, {
               title: c.title, sub: c.sub, art: c.art, progress: c.progress, watched: c.watched,
               width: row.wide ? 200 : 112, ratio: row.wide ? 9 / 16 : 1.5, plays: row.wide,
               onclick: () => model.push(c.open),
             });
-            el.addEventListener("focus", () => showHero(c.item));
+            el.addEventListener("focus", () => heroSoon(c.item));
             el.hold = () => menu(cardMenu(c), el, el);
             return el;
-          })))));
+          }))))]);
     const tree = h("div", { class: "layer", style: "display:flex;flex-direction:column" },
       backdrop, topBar(model, "home"), hero, list);
     showHero(keep || (rows[0] && rows[0].cards[0] ? rows[0].cards[0].item : null));
@@ -67,7 +88,7 @@ export function homeScreen(model) {
   const page = new Page(build, () => {
     const first = document.querySelector("#app .rows .card");
     return first ? first.dataset.k : "bar/home";
-  });
+  }, same);
   // Continue watching shows up once progress arrives (or after watching
   // something). Focus stays on the row you were on, which puts the new row
   // out of view above it: the list goes back to the top to show it, as on Android.
@@ -79,8 +100,9 @@ export function homeScreen(model) {
     firstRow = now;
     if (!appeared) return;
     const list = page.el.querySelector(".rows");
+    const second = list.firstElementChild.children[1];
     const f = focused();
-    if (f && list.children[1] && list.children[1].contains(f)) scrollNow(list, "y", 0);
+    if (f && second && second.contains(f)) scrollNow(list, "y", 0);
   };
   return page;
 }

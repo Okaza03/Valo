@@ -1,5 +1,6 @@
 // Building the page, and how numbers, dates and titles are written
 // (apps/androidtv ui/Look.kt).
+import { lazy } from "./artwork.js";
 
 /**
  * An element: h("div", {class: "x", onclick: f, k: "focus key"}, child, …).
@@ -64,10 +65,13 @@ export function colorFor(s) {
 /** The artwork of the titles being moved, from the latest library: it gets the MOVING band. */
 export const moving = { art: new Set() };
 
-/** An image filling its box, the MOVING band over it while its title is being moved. */
-export function art(url, media) {
+/**
+ * An image filling its box, the MOVING band over it while its title is being
+ * moved. `later`: it's a card's, loaded when the card comes near the screen.
+ */
+export function art(url, media, later) {
   if (!url) return null;
-  const img = h("img", { src: media(url), alt: "" });
+  const img = later ? lazy(h("img", { alt: "" }), media(url)) : h("img", { src: media(url), alt: "" });
   img.addEventListener("error", () => { img.style.visibility = "hidden"; });
   if (!moving.art.has(url)) return img;
   return [img, h("div", { class: "moving" }, h("div", null, "MOVING"))];
@@ -79,7 +83,7 @@ export function art(url, media) {
  */
 export function card(k, media, o) {
   const box = h("div", { class: "art", style: "padding-top:" + (o.ratio * 100).toFixed(3) + "%" });
-  if (o.art) add(box, art(o.art, media));
+  if (o.art) add(box, art(o.art, media, true));
   else add(box, h("div", { class: "placeholder", style: "background:" + colorFor(o.title) }, h("span", null, o.title)));
   if (o.watched) add(box, h("div", { class: "sash" }, h("div", null, "WATCHED")));
   if (o.progress > 0) add(box, h("div", { class: "bar" }, h("div", { style: "width:" + Math.min(100, o.progress * 100) + "%" })));
@@ -142,6 +146,11 @@ export function clock(sec) {
   const two = n => (n < 10 ? "0" : "") + n;
   const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
   return hh > 0 ? hh + ":" + two(mm) + ":" + two(ss) : mm + ":" + two(ss);
+}
+
+/** A row of cards or a list that scrolls (see focus.js): `cls` is hscroll or vscroll. */
+export function scroller(cls, props, children) {
+  return h("div", Object.assign({ class: cls }, props), h("div", { class: "track" }, children));
 }
 
 /** A short message at the bottom of the screen. */

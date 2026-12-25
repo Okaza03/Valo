@@ -29,4 +29,4 @@ CI: fetch newer Vulkan headers.
 
 In the `release-X.Y.Z` branch, run `npx @changesets/cli@2 version`. It adds up the changesets into the next version, bumps `package.json`, writes `CHANGELOG.md` and deletes the changesets. Then set the same version in `Cargo.toml` and write `notes.md` from the new `CHANGELOG.md` entry (see [Releasing](../README.md#releasing)).
 
-`package.json` exists for this and for the Samsung TV app, which TizenBrew finds through it (see [apps/tizen](../apps/tizen/README.md)); the app's version is the one in `Cargo.toml`.
+`package.json` exists for this and for the Samsung TV app, which takes its version from it and which TizenBrew finds through it (see [apps/tizen](../apps/tizen/README.md)); the app's version is the one in `Cargo.toml`.
