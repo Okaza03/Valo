@@ -2,6 +2,14 @@
 // has the class "f" (see dom.h's `k`); the arrows move to the nearest one in
 // that direction, within the topmost layer (a menu over a page, say). Rows
 // and lists scroll by script so the focused card stays in view.
+//
+// A 2019 TV has little to spare, and a home page has hundreds of cards. So a
+// row or list (hscroll, vscroll) doesn't really scroll: its one child, the
+// "track", is moved with a CSS transform, which the TV's graphics chip does
+// without drawing anything again. And positions come from the layout and
+// where the tracks are heading (`rect`), so a held key never reads one that's
+// halfway. js/artwork.js has the pictures follow.
+import { artworkSoon, wake } from "./artwork.js";
 
 /** The layer the remote is in: the last one on the page. */
 export function topLayer() {
@@ -17,7 +25,15 @@ export function focused() {
 /** Focus `el` and bring it into view. */
 export function focus(el) {
   if (!el) return;
+  const row = rowOf(el);
+  if (row) wake(row);
   el.focus({ preventScroll: true });
+  // Chromium 63 doesn't know preventScroll and scrolls the page itself: undone,
+  // or it would add up with where the tracks go
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    if (p.scrollLeft) p.scrollLeft = 0;
+    if (p.scrollTop) p.scrollTop = 0;
+  }
   reveal(el);
 }
 
@@ -33,6 +49,30 @@ function cssEscape(s) {
   return String(s).replace(/["\\]/g, "\\$&");
 }
 
+/** How far a track has been scrolled to, in px (it may still be on its way). */
+export const scrolled = track => track.valoScroll || { x: 0, y: 0 };
+
+/** Where `el` is on the screen once every scroll has arrived; focus's growing isn't in it. */
+export function rect(el) {
+  let left = 0, top = 0;
+  for (let e = el; e && e.id !== "app"; e = e.offsetParent) {
+    left += e.offsetLeft;
+    top += e.offsetTop;
+    if (e.valoScroll) {
+      left -= e.valoScroll.x;
+      top -= e.valoScroll.y;
+    }
+  }
+  const width = el.offsetWidth, height = el.offsetHeight;
+  return { left, top, width, height, right: left + width, bottom: top + height };
+}
+
+/** The row `el` is a card of: rows are [data-row] > .track > .f */
+function rowOf(el) {
+  const p = el.parentElement && el.parentElement.parentElement;
+  return p && p.dataset.row ? p : null;
+}
+
 /** Move one step `dir` ("left", "right", "up", "down"). Returns whether focus moved. */
 export function move(dir) {
   const layer = topLayer();
@@ -42,14 +82,40 @@ export function move(dir) {
     focus(layer.querySelector(".f"));
     return true;
   }
-  const a = cur.getBoundingClientRect();
-  const ax = a.left + a.width / 2, ay = a.top + a.height / 2;
-  let best = null, bestScore = Infinity;
+  const sideways = dir === "left" || dir === "right";
+  const curRow = rowOf(cur);
+  // within a row, sideways moves stay in it
+  if (sideways && curRow) {
+    const to = dir === "right" ? cur.nextElementSibling : cur.previousElementSibling;
+    if (!to) return false;
+    focus(to);
+    return true;
+  }
+  const a = rect(cur);
+  let candidates = [];
   const all = layer.querySelectorAll(".f");
   for (let i = 0; i < all.length; i++) {
-    const el = all[i];
-    if (el === cur || el.offsetParent === null) continue;
-    const b = el.getBoundingClientRect();
+    if (all[i] !== cur && !rowOf(all[i])) candidates.push(all[i]);
+  }
+  // of the rows only the next one that way, not every card of every row
+  let near = null, nearBy = Infinity;
+  const rows = layer.querySelectorAll("[data-row]");
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i] === curRow || !rows[i].firstElementChild.firstElementChild) continue;
+    const r = rect(rows[i]);
+    const by = dir === "up" ? a.top - r.top : r.top - a.top;
+    const inLine = sideways && Math.abs(r.top + r.height / 2 - a.top - a.height / 2) <= Math.max(a.height, r.height) / 2;
+    if (sideways ? inLine : by > 0 && by < nearBy) { near = rows[i]; nearBy = by; }
+  }
+  if (near) {
+    wake(near);
+    candidates = candidates.concat(Array.prototype.slice.call(near.firstElementChild.children));
+  }
+  const ax = a.left + a.width / 2, ay = a.top + a.height / 2;
+  let best = null, bestScore = Infinity;
+  for (const el of candidates) {
+    if (el.offsetParent === null) continue;
+    const b = rect(el);
     if (b.width === 0 && b.height === 0) continue;
     const bx = b.left + b.width / 2, by = b.top + b.height / 2;
     let main, side;
@@ -58,16 +124,15 @@ export function move(dir) {
     else if (dir === "left") { main = a.left - b.right; side = Math.abs(by - ay); if (bx >= ax) continue; }
     else if (dir === "down") { main = b.top - a.bottom; side = overlapX(a, b) ? 0 : Math.abs(bx - ax); if (by <= ay) continue; }
     else { main = a.top - b.bottom; side = overlapX(a, b) ? 0 : Math.abs(bx - ax); if (by >= ay) continue; }
-    // within a row, sideways moves stay in it
-    if ((dir === "left" || dir === "right") && side > Math.max(a.height, b.height) / 2) continue;
-    const score = Math.max(main, -4) + side * (dir === "up" || dir === "down" ? 1.5 : 4);
+    if (sideways && side > Math.max(a.height, b.height) / 2) continue;
+    const score = Math.max(main, -4) + side * (sideways ? 4 : 1.5);
     if (score < bestScore) { bestScore = score; best = el; }
   }
   if (!best) return false;
   // into another row: its card nearest the screen's left edge that's in view
   // would be a jump; land on the one that was focused there last, if it shows
-  const row = best.closest("[data-row]");
-  if ((dir === "up" || dir === "down") && row && !row.contains(cur) && row.dataset.last) {
+  const row = rowOf(best);
+  if (!sideways && row && row !== curRow && row.dataset.last) {
     const last = row.querySelector('.f[data-k="' + cssEscape(row.dataset.last) + '"]');
     if (last && visibleIn(last, row)) best = last;
   }
@@ -80,7 +145,7 @@ function overlapX(a, b) {
 }
 
 function visibleIn(el, box) {
-  const a = el.getBoundingClientRect(), b = box.getBoundingClientRect();
+  const a = rect(el), b = rect(box);
   return a.left >= b.left - 1 && a.right <= b.right + 1;
 }
 
@@ -91,33 +156,24 @@ function visibleIn(el, box) {
  */
 export function reveal(el) {
   for (let p = el.parentElement; p && p.id !== "app"; p = p.parentElement) {
-    if (p.classList.contains("hscroll")) {
-      const r = p.getBoundingClientRect(), e = el.getBoundingClientRect();
+    const across = p.classList.contains("hscroll");
+    if (!across && !p.classList.contains("vscroll")) continue;
+    const track = p.firstElementChild;
+    const at = scrolled(track), r = rect(p), e = rect(el);
+    if (across) {
       const pad = rem(p.dataset.pad || 48);
-      if (e.right > r.right - pad) scrollTo(p, "x", p.scrollLeft + e.right - (r.right - pad));
-      else if (e.left < r.left + pad) scrollTo(p, "x", p.scrollLeft - (r.left + pad - e.left));
-      const row = p.closest("[data-row]");
-      if (row) row.dataset.last = el.dataset.k;
-    } else if (p.classList.contains("vscroll")) {
-      const r = p.getBoundingClientRect();
-      // the section the element is in (a direct child of the list)
+      if (e.right > r.right - pad) scrollTo(p, "x", at.x + e.right - (r.right - pad));
+      else if (e.left < r.left + pad) scrollTo(p, "x", at.x - (r.left + pad - e.left));
+      if (p.dataset.row) p.dataset.last = el.dataset.k;
+    } else {
+      // the section the element is in (a direct child of the track)
       let sec = el;
-      while (sec.parentElement && sec.parentElement !== p) sec = sec.parentElement;
-      const s = sec.getBoundingClientRect();
-      const mode = p.dataset.mode || "top";
-      if (mode === "top") {
-        const top = rem(p.dataset.top || 0);
-        // the first sections stay where they are, so nothing above them scrolls off
-        const target = sec === p.firstElementChild ? 0 : p.scrollTop + s.top - r.top - top;
-        scrollTo(p, "y", Math.max(0, target));
-      } else {
-        const pad = rem(24);
-        const e = el.getBoundingClientRect();
-        if (e.bottom > r.bottom - pad) scrollTo(p, "y", p.scrollTop + e.bottom - (r.bottom - pad));
-        else if (e.top < r.top + pad) scrollTo(p, "y", Math.max(0, p.scrollTop - (r.top + pad - e.top)));
-      }
+      while (sec.parentElement && sec.parentElement !== track) sec = sec.parentElement;
+      // the first section stays where it is, so nothing above it scrolls off
+      scrollTo(p, "y", sec === track.firstElementChild ? 0 : at.y + rect(sec).top - r.top - rem(p.dataset.top || 0));
     }
   }
+  artworkSoon();
 }
 
 /** px for `n` rem (1rem is a 960th of the screen's width). */
@@ -125,40 +181,31 @@ export function rem(n) {
   return (Number(n) * window.innerWidth) / 960;
 }
 
-// smooth scrolling of our own: Chromium 69 has scroll-behavior, but a held
-// arrow key would queue up animations
-const anims = new WeakMap();
-function scrollTo(el, axis, to) {
-  const prop = axis === "x" ? "scrollLeft" : "scrollTop";
-  const max = axis === "x" ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight;
+/** Scroll `el` to `to` (px) on `axis` ("x" or "y"); `now`: without the glide. */
+function scrollTo(el, axis, to, now) {
+  const track = el.firstElementChild;
+  const max = axis === "x" ? track.offsetWidth - el.clientWidth : track.offsetHeight - el.clientHeight;
   to = Math.max(0, Math.min(max, Math.round(to)));
-  const from = el[prop];
-  if (from === to) return;
-  const prev = anims.get(el);
-  if (prev) cancelAnimationFrame(prev.id);
-  const start = performance.now(), dur = 160;
-  const step = now => {
-    const t = Math.min(1, (now - start) / dur);
-    el[prop] = from + (to - from) * (1 - Math.pow(1 - t, 3));
-    if (t < 1) anims.set(el, { id: requestAnimationFrame(step) });
-    else anims.delete(el);
-  };
-  anims.set(el, { id: requestAnimationFrame(step) });
+  const at = scrolled(track);
+  if (at[axis] === to && !now) return;
+  const next = { x: at.x, y: at.y };
+  next[axis] = to;
+  track.valoScroll = next;
+  // a key pressed on the way there glides on from where it is
+  track.style.transition = now ? "none" : "";
+  track.style.transform = "translate3d(" + -next.x + "px," + -next.y + "px,0)";
 }
 
 /** Scroll `el` to `to` (px) on `axis` ("x" or "y") at once, stopping any scroll on its way. */
 export function scrollNow(el, axis, to) {
-  const prev = anims.get(el);
-  if (prev) cancelAnimationFrame(prev.id);
-  anims.delete(el);
-  el[axis === "x" ? "scrollLeft" : "scrollTop"] = to;
+  scrollTo(el, axis, to, true);
 }
 
 /** Where everything scrolls to, by the element's `data-sk`, to put back after a redraw. */
 export function saveScroll(root) {
   const out = {};
   root.querySelectorAll("[data-sk]").forEach(el => {
-    out[el.dataset.sk] = [el.scrollLeft, el.scrollTop, el.dataset.last];
+    out[el.dataset.sk] = [scrolled(el.firstElementChild), el.dataset.last];
   });
   return out;
 }
@@ -167,8 +214,8 @@ export function restoreScroll(root, saved) {
   root.querySelectorAll("[data-sk]").forEach(el => {
     const s = saved[el.dataset.sk];
     if (!s) return;
-    el.scrollLeft = s[0];
-    el.scrollTop = s[1];
-    if (s[2]) el.dataset.last = s[2];
+    if (s[0].x) scrollNow(el, "x", s[0].x);
+    if (s[0].y) scrollNow(el, "y", s[0].y);
+    if (s[1]) el.dataset.last = s[1];
   });
 }

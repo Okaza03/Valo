@@ -1,17 +1,20 @@
 // What the screens share: a page that redraws without losing your place,
 // the top bar, menus, and text fields for the remote (apps/androidtv ui/Ui.kt).
 import { h, button } from "./dom.js";
+import { artwork, releaseArtwork } from "./artwork.js";
 import { focus, focusKey, focused, saveScroll, restoreScroll, move, topLayer } from "./focus.js";
 
 /**
  * A screen drawn by `build()`. `update()` draws it again, keeping what's
  * focused (by its focus key) and how far everything was scrolled.
- * `first` is the focus key to start on.
+ * `first` is the focus key to start on. `same()`, when given, says whether
+ * a drawing would come out as the one that's there: then it stays.
  */
 export class Page {
-  constructor(build, first) {
+  constructor(build, first, same) {
     this.build = build;
     this.first = first;
+    this.same = same || null;
     this.el = h("div", { class: "layer screen" });
     this.lastKey = null;
     this.touched = false;
@@ -22,6 +25,7 @@ export class Page {
     const saved = saveScroll(this.el);
     const f = focused();
     const key = f && this.el.contains(f) ? f.dataset.k : this.lastKey;
+    if (this.same && this.same() && this.el.firstChild) return key;
     while (this.el.firstChild) this.el.removeChild(this.el.firstChild);
     const tree = this.build();
     if (tree) this.el.appendChild(tree);
@@ -35,12 +39,14 @@ export class Page {
     this.touched = !!this.lastKey;
     if (topLayer() === this.el) focusKey(this.lastKey, this.firstKey());
     if (this.afterFocus) this.afterFocus();
+    artwork(this.el);
   }
 
   update() {
     const key = this.draw();
     if (topLayer() === this.el) focusKey(this.touched ? key : null, this.firstKey());
     if (this.afterFocus) this.afterFocus();
+    artwork(this.el);
   }
 
   /** Draw again with focus on `k`. */
@@ -48,6 +54,7 @@ export class Page {
     this.draw();
     this.touched = true;
     if (topLayer() === this.el) focusKey(k, this.firstKey());
+    artwork(this.el);
   }
 
   firstKey() {
@@ -58,6 +65,11 @@ export class Page {
   hidden() {
     const f = focused();
     if (f && this.el.contains(f)) this.lastKey = f.dataset.k;
+  }
+
+  /** A video plays over this screen: let go of its artwork until it's back. */
+  release() {
+    releaseArtwork(this.el);
   }
 
   destroy() {}

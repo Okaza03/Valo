@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<!--
+  Valo installed on a Samsung TV as its own app. This page stays as it was
+  when it was installed; the app itself comes from the latest release, through
+  jsDelivr, each time Valo starts. That is how it updates. When there is no
+  newer release, or no internet, the copy in the package runs.
+
+  Installed TVs keep this page, so every later release must still have
+  apps/tizen/app.css and apps/tizen/js/main.js, and main.js must still find
+  #app and #avplayer, and set window.valoReady once it has started. Chromium 63 (Tizen 5.0) has to understand it.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Valo</title>
+</head>
+<body>
+  <!-- AVPlay draws the video on a plane behind the page; see js/video.js -->
+  <object id="avplayer" type="application/avplayer"></object>
+  <div id="app"></div>
+  <script>
+    (function () {
+      var PACKAGED = "@VERSION@";
+      var REPO = "Okaza03/Valo";
+      var CHECK_AGAIN_MS = 6 * 3600 * 1000;
+      var checkedAt = 0;
+
+      /** Whether version a is newer than b ("0.15.0"). */
+      function newer(a, b) {
+        var x = a.split("."), y = b.split(".");
+        for (var i = 0; i < 3; i++) {
+          var d = (parseInt(x[i], 10) || 0) - (parseInt(y[i], 10) || 0);
+          if (d) return d > 0;
+        }
+        return false;
+      }
+
+      /** The latest release's version, or null when it can't be told. */
+      function latest(cb) {
+        checkedAt = Date.now();
+        var done = false;
+        function once(v) { if (!done) { done = true; cb(v); } }
+        var req = new XMLHttpRequest();
+        req.open("GET", "https://data.jsdelivr.com/v1/packages/gh/" + REPO + "/resolved");
+        req.timeout = 5000;
+        req.onload = function () {
+          var v = null;
+          try { v = JSON.parse(req.responseText).version; } catch (e) { /* not told */ }
+          once(typeof v === "string" && /^\d+\.\d+\.\d+$/.test(v) ? v : null);
+        };
+        req.onerror = req.ontimeout = function () { once(null); };
+        req.send();
+      }
+
+      function add(tag, props, parent, onload, onerror) {
+        var el = document.createElement(tag);
+        for (var k in props) el[k] = props[k];
+        el.onload = onload || null;
+        el.onerror = onerror || null;
+        parent.appendChild(el);
+        return el;
+      }
+
+      var started = false;
+
+      function packaged() {
+        if (started) return;
+        started = true;
+        window.VALO_VERSION = PACKAGED;
+        add("link", { rel: "stylesheet", href: "app.css" }, document.head);
+        // one plain script: a page from the TV's storage can't load modules
+        add("script", { src: "valo.js" }, document.body);
+      }
+
+      function online(version) {
+        var base = "https://cdn.jsdelivr.net/gh/" + REPO + "@" + version + "/apps/tizen/";
+        // the look first: if that can't be had, neither can the rest
+        var css = add("link", { rel: "stylesheet", href: base + "app.css" }, document.head, function () {
+          if (started) return;
+          window.VALO_VERSION = version;
+          // fires onerror when any of its imports is missing, before anything ran
+          add("script", { type: "module", src: base + "js/main.js" }, document.body,
+            function () {
+              started = true;
+              clearTimeout(slow);
+              // it came, but doesn't run on this TV
+              if (!window.valoReady) reloadPackaged();
+            }, fallBack);
+        }, fallBack);
+        var slow = setTimeout(function () { if (!window.valoReady) reloadPackaged(); }, 20000);
+        function fallBack() {
+          clearTimeout(slow);
+          css.remove();
+          packaged();
+        }
+      }
+
+      // The download hangs: start over with the packaged copy, so that a late
+      // answer can't start a second app in this page.
+      function reloadPackaged() {
+        location.replace(location.pathname + "?packaged");
+      }
+
+      if (location.search === "?packaged") {
+        checkedAt = Date.now();
+        packaged();
+      } else {
+        latest(function (v) {
+          if (v && newer(v, PACKAGED)) online(v);
+          else packaged();
+        });
+      }
+
+      // The TV keeps apps in memory, so "opened again" is often this same
+      // page: look for an update then too, but never while a video is open.
+      document.addEventListener("visibilitychange", function () {
+        if (document.hidden || Date.now() - checkedAt < CHECK_AGAIN_MS) return;
+        latest(function (v) {
+          var now = window.VALO_VERSION || PACKAGED;
+          var s = window.valo && window.valo.screen;
+          if (v && newer(v, now) && s && s.name !== "player") location.replace(location.pathname);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

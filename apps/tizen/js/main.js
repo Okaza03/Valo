@@ -62,6 +62,7 @@ function render() {
     // back to a screen: drawn again (progress may have changed), focus where it was
     if (!fresh) page.draw();
     page.shown();
+    if (s.name === "player") screens.forEach(p => { if (p !== page && p.release) p.release(); });
   } else {
     page.update();
   }
@@ -177,3 +178,5 @@ registerKeys();
 // the TV's player loads in the background while the app connects
 loadWebapis();
 model.start();
+// tells the installed app's start page (packaging/tizen/index.html) that this version runs
+window.valoReady = true;

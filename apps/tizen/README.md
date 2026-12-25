@@ -1,18 +1,30 @@
 # Valo for Samsung TVs
 
-The Samsung TV app (Tizen 5.5 and newer, so 2020 TVs onwards), installed through [TizenBrew](https://github.com/reisxd/TizenBrew). It is made for the remote and works like the Android TV app; this first version has sign-in, profiles (with PINs), Home, the details pages and the player. The rest of the Android TV app follows.
+The Samsung TV app (Tizen 5.0 and newer, so 2019 TVs onwards). It is made for the remote and works like the Android TV app; this first version has sign-in, profiles (with PINs), Home, the details pages and the player. The rest of the Android TV app follows.
 
 ## Installing
 
-1. Install TizenBrew on the TV: follow [its guide](https://github.com/reisxd/TizenBrew#installation). It needs Developer Mode on the TV and a computer on the same network once.
-2. Open TizenBrew, press the **green** button (or go to *Module manager*), choose *Add GitHub module* and enter `Okaza03/Valo`.
-3. Valo is now in TizenBrew's list. Open it, enter your server's address, and sign in.
+Valo installs as its own app, from a computer on the same network, exactly like TizenBrew does. You need the computer only this once.
 
-TizenBrew loads the app from the latest Valo release each time it starts, so updates come by themselves.
+1. On the TV, open **Apps** and type `12345` on the remote. Turn **Developer mode** on, enter your computer's IP address as **Host PC IP**, choose OK, and restart the TV (hold the power button until it restarts). If TizenBrew is on the TV, `127.0.0.1` is there now: put it back after installing Valo, and restart again, to keep using TizenBrew.
+2. On the computer, download and run [TizenBrew Installer](https://github.com/reisxd/TizenBrewInstaller/releases/latest), and connect it to the TV's IP address.
+3. Choose to install from GitHub and enter `Okaza03/Valo`. (Or download `valo-vX.Y.Z-samsungtv.wgt` from the [latest release](https://github.com/Okaza03/Valo/releases/latest) and install that file.)
+4. On Tizen 7 and newer (2023 TVs, and older ones updated to it) the installer asks you to sign in to a Samsung account first: those TVs only take apps signed for them. Then install again.
+5. Open Valo from the TV's apps, enter your server's address, and sign in.
+
+### Updates
+
+Valo looks for a new release each time it starts, and when you come back to it after a few hours, and runs the newest one. There is nothing to install. Without internet it runs the version that was installed, so your own server still works.
+
+Reinstalling the package is only needed if a release says so.
+
+### Inside TizenBrew instead
+
+If you have TizenBrew on the TV, Valo also runs as a module in it: press the **green** button (or go to *Module manager*), choose *Add GitHub module* and enter `Okaza03/Valo`. It runs the latest release each time you open it, and needs internet to start. The two don't share their sign-in.
 
 ## The server
 
-The app runs as a web page served by TizenBrew on the TV itself, so it talks to your server across origins:
+The app is a web page on the TV itself, so it talks to your server across origins:
 
 - The PHP server allows that for `/api/*` already (Laravel's default CORS settings). If you changed `config/cors.php`, keep `api/*` in `paths` and allow any origin.
 - `server/valo_server.py` allows it too.
@@ -31,10 +43,14 @@ The app runs as a web page served by TizenBrew on the TV itself, so it talks to 
 
 ## Working on it
 
-The app is plain JavaScript modules with no build step: `index.html` loads `app.css` and `js/main.js`. It has to stay within what Chromium 69 (Tizen 5.5) knows: ES2018 (no `?.`, `??` or class fields), no `replaceChildren` or `Object.fromEntries`, and in CSS no flex `gap`, `inset` or `aspect-ratio`. CI checks the JavaScript with acorn and greps the CSS.
+The app is plain JavaScript modules with no build step: `index.html` loads `app.css` and `js/main.js`. It has to stay within what Chromium 63 (Tizen 5.0) knows: ES2018 (no `?.`, `??` or class fields), no `replaceChildren` or `Object.fromEntries`, and in CSS no flex `gap`, `inset` or `aspect-ratio`. CI checks the JavaScript with acorn and greps the CSS.
 
 To try it on a computer, serve the repository's root (`python3 -m http.server`) and open `http://localhost:8000/apps/tizen/index.html` at 1920×1080; the keyboard stands in for the remote (Escape or Backspace is Back). Your server needs to allow CORS, as above.
 
 `package.json` at the root is what TizenBrew reads (`packageType`, `appName`, `appPath`, `keys`). jsDelivr serves the latest release tag: `index.html` asks jsDelivr which release that is and loads the rest from it by version, so the files always match even while jsDelivr's cache catches up.
+
+The installed app starts from its own page, [packaging/tizen/index.html](../../packaging/tizen/index.html), which does the same with a packaged copy to fall back on. That page doesn't update, so `app.css` and `js/main.js` have to stay where they are, and `main.js` has to work with that page's `#app` and `#avplayer`. See [packaging/tizen](../../packaging/tizen/README.md).
+
+A 2019 TV is slow and short of memory, so a page keeps little alive: only the cards on and near the screen have their artwork loaded, and rows further off aren't laid out (`js/artwork.js`); rows and lists scroll by moving one element with a CSS transform (`js/focus.js`); and the top of Home follows the remote only once it rests. Measure a change there in Chromium 63 itself, with the CPU slowed down.
 
 `js/video.js` plays with Samsung's AVPlay when the TV offers it (better at MKV, HEVC and surround sound) and falls back to an HTML `<video>`.
