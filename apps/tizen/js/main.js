@@ -7,6 +7,9 @@ import { profilesScreen } from "./screens/profiles.js";
 import { homeScreen } from "./screens/home.js";
 import { detailsScreen } from "./screens/details.js";
 import { playerScreen } from "./screens/player.js";
+import { gridScreen, searchScreen, streamingScreen } from "./screens/browse.js";
+import { personScreen, profileScreen } from "./screens/people.js";
+import { showPopups } from "./popups.js";
 import { loadWebapis } from "./video.js";
 
 const KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACK: 10009, ESC: 27, BACKSPACE: 8 };
@@ -28,6 +31,11 @@ function create(s) {
     case "profiles": return profilesScreen(model, s);
     case "home": return homeScreen(model);
     case "details": return detailsScreen(model, s);
+    case "grid": return gridScreen(model, s);
+    case "streaming": return streamingScreen(model);
+    case "search": return searchScreen(model);
+    case "person": return personScreen(model, s);
+    case "profile": return profileScreen(model);
     case "player": return playerScreen(model, s);
     default: return loadingScreen(s);
   }
@@ -66,6 +74,8 @@ function render() {
   } else {
     page.update();
   }
+  // never over a menu, or another of them
+  if (topLayer() === page.el) showPopups(model);
 }
 
 function screenEntry(page) {
@@ -81,6 +91,8 @@ model.listeners.push(render);
 let holdTimer = null;
 let held = false;
 let enterDown = false;
+/** The last move isn't on the screen yet. */
+let drawing = false;
 
 function back() {
   // a menu first
@@ -134,6 +146,11 @@ document.addEventListener("keydown", e => {
   const dir = c === KEY.LEFT ? "left" : c === KEY.RIGHT ? "right" : c === KEY.UP ? "up" : c === KEY.DOWN ? "down" : null;
   if (dir) {
     e.preventDefault();
+    // a held key goes no faster than the TV can draw: presses piling up would
+    // keep it busy long after the key is let go, and in the end hang the app
+    if (e.repeat && drawing) return;
+    drawing = true;
+    requestAnimationFrame(() => setTimeout(() => { drawing = false; }, 0));
     move(dir);
   }
 });

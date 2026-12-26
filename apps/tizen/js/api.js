@@ -355,6 +355,72 @@ export class Client {
     throw new ServerError(await this.errorOf(r, "Can't open the profile: the server answered " + r.status));
   }
 
+  async addons() {
+    const r = await this.request("GET", "/api/addons", undefined, "Can't load the addons");
+    return r.ok ? r.json() : [];
+  }
+
+  /** What users asked the admin for. */
+  async myRequests() {
+    const r = await this.request("GET", "/api/requests", undefined, "Can't load your requests");
+    const l = r.ok ? await r.json().catch(() => null) : null;
+    if ([404, 405, 501].indexOf(r.status) >= 0 || (r.ok && !Array.isArray(l))) throw new ServerError("This server doesn't take requests.");
+    if (!r.ok) this.fail(r, "Can't load your requests");
+    return l;
+  }
+
+  /** Ask the admin for a title that isn't on the server. */
+  async requestTitle(item) {
+    const body = { title: item.title, kind: item.kind, source: "app" };
+    if (item.year) body.year = item.year;
+    if (item.imdbId) body.imdb_id = item.imdbId;
+    if (item.poster) body.poster = item.poster;
+    const r = await this.request("POST", "/api/requests", body, "Couldn't send the request");
+    if ([404, 405, 501].indexOf(r.status) >= 0) throw new ServerError("This server doesn't take requests.");
+    if (!r.ok) this.fail(r, "Couldn't send the request");
+    return Object.assign({ title: item.title, year: item.year, imdb_id: item.imdbId, status: "pending" }, await r.json().catch(() => null));
+  }
+
+  /** Where the signed-in user is signed in; null when the server doesn't list sessions. */
+  async sessions() {
+    const r = await this.request("GET", "/api/sessions", undefined, "Can't load your devices");
+    if ([404, 405, 501].indexOf(r.status) >= 0) return null;
+    if (!r.ok) this.fail(r, "Can't load your devices");
+    return r.json();
+  }
+
+  async endSession(id) {
+    const r = await this.request("DELETE", "/api/sessions/" + encodeURIComponent(id), undefined, "Can't sign that device out");
+    if (!r.ok) this.fail(r, "Can't sign that device out");
+  }
+
+  /** Change the signed-in user's own password; this session stays signed in. */
+  async changePassword(current, password) {
+    const r = await this.request("POST", "/api/password", { current_password: current, password }, "Can't change the password");
+    if (r.ok) return;
+    if (r.status === 401) throw new Unauthorized();
+    if (r.status === 403) throw new ServerError("Your current password isn't right");
+    if ([404, 405, 501].indexOf(r.status) >= 0) throw new ServerError("This server can't change passwords from the app");
+    throw new ServerError(await this.errorOf(r, "The server answered " + r.status));
+  }
+
+  /** Add (`id` null) or change a profile: `p` is {name, maxAge, pin, removePin}. */
+  async saveProfile(id, p) {
+    const body = { name: p.name.trim(), max_age: p.maxAge };
+    if (id == null && p.maxAge == null) delete body.max_age;
+    if (p.pin) body.pin = p.pin;
+    else if (p.removePin) body.pin = null;
+    const what = id == null ? "Can't add the profile" : "Can't save the profile";
+    const r = await this.request(id == null ? "POST" : "PATCH", "/api/profiles" + (id == null ? "" : "/" + encodeURIComponent(id)), body, what);
+    if (!r.ok) throw new ServerError(await this.errorOf(r, what));
+  }
+
+  /** Delete a profile with its progress and My list. */
+  async deleteProfile(id) {
+    const r = await this.request("DELETE", "/api/profiles/" + encodeURIComponent(id), undefined, "Can't delete the profile");
+    if (!r.ok) throw new ServerError(await this.errorOf(r, "Can't delete the profile"));
+  }
+
   /** The admin's home page; the usual one when the server has none. */
   async layout() {
     const r = await this.request("GET", "/api/layout", undefined, "");
@@ -380,12 +446,25 @@ export class Client {
   }
 }
 
+/** JSON from anywhere (an addon, Wikidata); null when the answer isn't a good one. */
+export async function fetchJson(url, ms) {
+  const r = await fetchTimeout(url, { headers: { Accept: "application/json" } }, ms, "No answer");
+  return r.ok ? r.json() : null;
+}
+
 /** fetch that gives up after `ms`; trouble reaching the server becomes a ServerError saying `what`. */
 async function fetchTimeout(url, opts, ms, what) {
   const ctl = typeof AbortController === "function" ? new AbortController() : null;
-  const timer = setTimeout(() => { if (ctl) ctl.abort(); }, ms);
+  let timer;
+  // Chromium 63 can't abort a fetch: there it's left to finish on its own
+  const late = new Promise((_, no) => {
+    timer = setTimeout(() => {
+      no(Object.assign(new Error("timeout"), { name: "AbortError" }));
+      if (ctl) ctl.abort();
+    }, ms);
+  });
   try {
-    return await fetch(url, Object.assign({}, opts, ctl ? { signal: ctl.signal } : {}));
+    return await Promise.race([fetch(url, Object.assign({}, opts, ctl ? { signal: ctl.signal } : {})), late]);
   } catch (e) {
     if (what === null) throw e;
     throw new ServerError((what || "No answer from the server") + ": " + (e.name === "AbortError" ? "it took too long" : "the server can't be reached"));
