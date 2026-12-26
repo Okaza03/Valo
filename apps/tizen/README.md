@@ -28,6 +28,7 @@ The app is a web page on the TV itself, so it talks to your server across origin
 
 - The PHP server allows that for `/api/*` already (Laravel's default CORS settings). If you changed `config/cors.php`, keep `api/*` in `paths` and allow any origin.
 - `server/valo_server.py` allows it too.
+- Artwork from an address that doesn't allow it still shows, but at full size, which takes the TV much more memory. In the installed app that isn't a problem; inside TizenBrew, serve artwork under `/api/` too.
 - Videos, artwork and subtitles get the token as `?access_token=`, because the TV's player can't send headers.
 
 ## Keys
@@ -51,6 +52,6 @@ To try it on a computer, serve the repository's root (`python3 -m http.server`) 
 
 The installed app starts from its own page, [packaging/tizen/index.html](../../packaging/tizen/index.html), which does the same with a packaged copy to fall back on. That page doesn't update, so `app.css` and `js/main.js` have to stay where they are, and `main.js` has to work with that page's `#app` and `#avplayer`. See [packaging/tizen](../../packaging/tizen/README.md).
 
-A 2019 TV is slow and short of memory, so a page keeps little alive: only the cards on and near the screen have their artwork loaded, and rows further off aren't laid out (`js/artwork.js`); rows and lists scroll by moving one element with a CSS transform (`js/focus.js`); and the top of Home follows the remote only once it rests. Measure a change there in Chromium 63 itself, with the CPU slowed down.
+A 2019 TV is slow and short of memory, so a page keeps little alive: only the cards on and next to the screen exist (`js/rows.js`), and artwork is shrunk to the size it shows at before it's put on the page, one picture at a time (`js/artwork.js`): a full-size poster is 24 MB in memory; rows and lists scroll by moving one element with a CSS transform (`js/focus.js`); and the top of Home follows the remote only once it rests. Measure a change there in Chromium 63 itself, with the CPU slowed down.
 
 `js/video.js` plays with Samsung's AVPlay when the TV offers it (better at MKV, HEVC and surround sound) and falls back to an HTML `<video>`.

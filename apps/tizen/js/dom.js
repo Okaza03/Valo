@@ -1,6 +1,6 @@
 // Building the page, and how numbers, dates and titles are written
 // (apps/androidtv ui/Look.kt).
-import { lazy } from "./artwork.js";
+import { picture } from "./artwork.js";
 
 /**
  * An element: h("div", {class: "x", onclick: f, k: "focus key"}, child, …).
@@ -66,15 +66,14 @@ export function colorFor(s) {
 export const moving = { art: new Set() };
 
 /**
- * An image filling its box, the MOVING band over it while its title is being
- * moved. `later`: it's a card's, loaded when the card comes near the screen.
+ * An image filling its box, `width` rem wide, the MOVING band over it while
+ * its title is being moved.
  */
-export function art(url, media, later) {
+export function art(url, media, width) {
   if (!url) return null;
-  const img = later ? lazy(h("img", { alt: "" }), media(url)) : h("img", { src: media(url), alt: "" });
+  const img = h("img", { alt: "" });
   img.addEventListener("error", () => { img.style.visibility = "hidden"; });
-  // a card's is loaded again when it comes back near the screen
-  img.addEventListener("load", () => { img.style.visibility = ""; });
+  picture(img, media(url), width);
   if (!moving.art.has(url)) return img;
   return [img, h("div", { class: "moving" }, h("div", null, "MOVING"))];
 }
@@ -85,7 +84,7 @@ export function art(url, media, later) {
  */
 export function card(k, media, o) {
   const box = h("div", { class: "art", style: "padding-top:" + (o.ratio * 100).toFixed(3) + "%" });
-  if (o.art) add(box, art(o.art, media, true));
+  if (o.art) add(box, art(o.art, media, o.width));
   else add(box, h("div", { class: "placeholder", style: "background:" + colorFor(o.title) }, h("span", null, o.title)));
   if (o.watched) add(box, h("div", { class: "sash" }, h("div", null, "WATCHED")));
   if (o.progress > 0) add(box, h("div", { class: "bar" }, h("div", { style: "width:" + Math.min(100, o.progress * 100) + "%" })));
@@ -153,6 +152,11 @@ export function clock(sec) {
 /** A row of cards or a list that scrolls (see focus.js): `cls` is hscroll or vscroll. */
 export function scroller(cls, props, children) {
   return h("div", Object.assign({ class: cls }, props), h("div", { class: "track" }, children));
+}
+
+/** A title's logo, in place of its name. */
+export function logo(url, media, title) {
+  return picture(h("img", { class: "logo", alt: title }), media(url), 400, "image/png");
 }
 
 /** A short message at the bottom of the screen. */

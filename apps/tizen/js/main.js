@@ -81,6 +81,8 @@ model.listeners.push(render);
 let holdTimer = null;
 let held = false;
 let enterDown = false;
+/** The last move isn't on the screen yet. */
+let drawing = false;
 
 function back() {
   // a menu first
@@ -134,6 +136,11 @@ document.addEventListener("keydown", e => {
   const dir = c === KEY.LEFT ? "left" : c === KEY.RIGHT ? "right" : c === KEY.UP ? "up" : c === KEY.DOWN ? "down" : null;
   if (dir) {
     e.preventDefault();
+    // a held key goes no faster than the TV can draw: presses piling up would
+    // keep it busy long after the key is let go, and in the end hang the app
+    if (e.repeat && drawing) return;
+    drawing = true;
+    requestAnimationFrame(() => setTimeout(() => { drawing = false; }, 0));
     move(dir);
   }
 });

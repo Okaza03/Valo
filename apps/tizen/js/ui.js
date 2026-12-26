@@ -1,7 +1,7 @@
 // What the screens share: a page that redraws without losing your place,
 // the top bar, menus, and text fields for the remote (apps/androidtv ui/Ui.kt).
 import { h, button } from "./dom.js";
-import { artwork, releaseArtwork } from "./artwork.js";
+import { emptyRows, fillRows } from "./rows.js";
 import { focus, focusKey, focused, saveScroll, restoreScroll, move, topLayer } from "./focus.js";
 
 /**
@@ -39,14 +39,14 @@ export class Page {
     this.touched = !!this.lastKey;
     if (topLayer() === this.el) focusKey(this.lastKey, this.firstKey());
     if (this.afterFocus) this.afterFocus();
-    artwork(this.el);
+    fillRows(this.el);
   }
 
   update() {
     const key = this.draw();
     if (topLayer() === this.el) focusKey(this.touched ? key : null, this.firstKey());
     if (this.afterFocus) this.afterFocus();
-    artwork(this.el);
+    fillRows(this.el);
   }
 
   /** Draw again with focus on `k`. */
@@ -54,7 +54,7 @@ export class Page {
     this.draw();
     this.touched = true;
     if (topLayer() === this.el) focusKey(k, this.firstKey());
-    artwork(this.el);
+    fillRows(this.el);
   }
 
   firstKey() {
@@ -67,9 +67,9 @@ export class Page {
     if (f && this.el.contains(f)) this.lastKey = f.dataset.k;
   }
 
-  /** A video plays over this screen: let go of its artwork until it's back. */
+  /** A video plays over this screen: take its cards off until it's back. */
   release() {
-    releaseArtwork(this.el);
+    emptyRows(this.el);
   }
 
   destroy() {}

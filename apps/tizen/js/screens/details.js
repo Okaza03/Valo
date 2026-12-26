@@ -1,7 +1,8 @@
 // A movie's or series' page: artwork, details, play buttons and My list; for
 // series the seasons and their episodes; then "You might also like"
 // (apps/androidtv ui/Details.kt). Cast, crew and file details come later.
-import { h, button, card, scroller, metaLine, art, fmtRuntime, seasonLabel, epCode, dateLong } from "../dom.js";
+import { h, button, card, scroller, metaLine, art, logo, fmtRuntime, seasonLabel, epCode, dateLong } from "../dom.js";
+import { cardRow, cardHeight } from "../rows.js";
 import { Page, menu } from "../ui.js";
 import { inProgress, isWatched, fraction } from "../model.js";
 import { listItem } from "./home.js";
@@ -52,7 +53,7 @@ export function detailsScreen(model, s) {
     const makers = (item.director ? item.director.split(",") : []).concat(item.creators).map(x => x.trim()).filter(Boolean);
     sections.push(h("section", { class: "details-top" },
       h("div", { class: "kicker mono" }, [series ? "Series" : "Movie"].concat(item.genres.slice(0, 3)).join("  ·  ")),
-      item.logo ? h("img", { class: "logo", src: media(item.logo), alt: item.title }) : h("h1", null, item.title),
+      item.logo ? logo(item.logo, media, item.title) : h("h1", null, item.title),
       h("div", { class: "meta" }, metaLine(item)),
       h("div", { class: "overview clamp" }, item.overview),
       makers.length ? h("div", { class: "credit" }, (series ? "Created by  " : "Director  ") + unique(makers).join(", ")) : null,
@@ -85,7 +86,7 @@ export function detailsScreen(model, s) {
       };
       sections.push(h("section", null,
         h("div", { class: "row-title mono" }, seasonLabel(sn), h("span", { class: "count" }, String(sn.episodes.length))),
-        scroller("hscroll", { "data-sk": "eps/" + season, "data-row": "1" }, sn.episodes.map(ep => {
+        cardRow({ "data-sk": "eps/" + season }, sn.episodes.map(ep => ({ k: "ep/" + ep.id, make: () => {
           const e = model.entry(ep.id);
           const sub = ["E" + ep.number];
           if (ep.duration > 0) sub.push(fmtRuntime(ep.duration));
@@ -101,7 +102,7 @@ export function detailsScreen(model, s) {
             { text: "Play from the beginning", onclick: () => play(ep.id, true) },
           ], el, el);
           return el;
-        })),
+        } })), { width: 280, height: cardHeight(280, 9 / 16) }),
         info));
       if (shownEp && sn.episodes.indexOf(shownEp) >= 0) showEp(shownEp);
     }
@@ -111,12 +112,13 @@ export function detailsScreen(model, s) {
     if (similar.length) {
       sections.push(h("section", null,
         h("div", { class: "row-title mono" }, "You might also like"),
-        scroller("hscroll", { "data-sk": "similar", "data-row": "1" }, similar.map(i => posterCard(model, i, media)))));
+        cardRow({ "data-sk": "similar" }, similar.map(i => ({ k: "poster/" + i.id, make: () => posterCard(model, i, media) })),
+          { width: 124, height: cardHeight(124, 1.5) })));
     }
 
     const bd = item.backdrop || item.poster;
     return h("div", { class: "layer" },
-      bd ? h("div", { class: "backdrop" }, art(bd, media)) : null,
+      bd ? h("div", { class: "backdrop" }, art(bd, media, 640)) : null,
       scroller("vscroll rows details", { "data-sk": "details", "data-top": "24" }, sections));
   }
 

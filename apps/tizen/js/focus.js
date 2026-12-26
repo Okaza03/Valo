@@ -8,8 +8,9 @@
 // "track", is moved with a CSS transform, which the TV's graphics chip does
 // without drawing anything again. And positions come from the layout and
 // where the tracks are heading (`rect`), so a held key never reads one that's
-// halfway. js/artwork.js has the pictures follow.
-import { artworkSoon, wake } from "./artwork.js";
+// halfway. js/rows.js keeps only the cards that show on the page.
+import { moved } from "./artwork.js";
+import { cardAt, cardByKey, fill, fillRows, indexNear } from "./rows.js";
 
 /** The layer the remote is in: the last one on the page. */
 export function topLayer() {
@@ -25,8 +26,7 @@ export function focused() {
 /** Focus `el` and bring it into view. */
 export function focus(el) {
   if (!el) return;
-  const row = rowOf(el);
-  if (row) wake(row);
+  moved();
   el.focus({ preventScroll: true });
   // Chromium 63 doesn't know preventScroll and scrolls the page itself: undone,
   // or it would add up with where the tracks go
@@ -42,7 +42,8 @@ export function focusKey(k, fallback) {
   const layer = topLayer();
   if (!layer) return;
   const pick = key => (key == null ? null : layer.querySelector('.f[data-k="' + cssEscape(key) + '"]'));
-  focus(pick(k) || pick(fallback) || layer.querySelector(".f"));
+  const find = key => pick(key) || (key == null ? null : cardByKey(layer, key));
+  focus(find(k) || find(fallback) || layer.querySelector(".f"));
 }
 
 function cssEscape(s) {
@@ -86,7 +87,9 @@ export function move(dir) {
   const curRow = rowOf(cur);
   // within a row, sideways moves stay in it
   if (sideways && curRow) {
-    const to = dir === "right" ? cur.nextElementSibling : cur.previousElementSibling;
+    const by = dir === "right" ? 1 : -1;
+    const to = curRow.valoRow ? (curRow.valoRow.cards[cur.valoIndex + by] ? cardAt(curRow, cur.valoIndex + by) : null)
+      : by > 0 ? cur.nextElementSibling : cur.previousElementSibling;
     if (!to) return false;
     focus(to);
     return true;
@@ -101,15 +104,14 @@ export function move(dir) {
   let near = null, nearBy = Infinity;
   const rows = layer.querySelectorAll("[data-row]");
   for (let i = 0; i < rows.length; i++) {
-    if (rows[i] === curRow || !rows[i].firstElementChild.firstElementChild) continue;
+    if (rows[i] === curRow || !(rows[i].valoRow ? rows[i].valoRow.cards.length : rows[i].firstElementChild.firstElementChild)) continue;
     const r = rect(rows[i]);
     const by = dir === "up" ? a.top - r.top : r.top - a.top;
     const inLine = sideways && Math.abs(r.top + r.height / 2 - a.top - a.height / 2) <= Math.max(a.height, r.height) / 2;
     if (sideways ? inLine : by > 0 && by < nearBy) { near = rows[i]; nearBy = by; }
   }
   if (near) {
-    wake(near);
-    candidates = candidates.concat(Array.prototype.slice.call(near.firstElementChild.children));
+    candidates = candidates.concat(near.valoRow ? enter(near, a) : Array.prototype.slice.call(near.firstElementChild.children));
   }
   const ax = a.left + a.width / 2, ay = a.top + a.height / 2;
   let best = null, bestScore = Infinity;
@@ -129,15 +131,24 @@ export function move(dir) {
     if (score < bestScore) { bestScore = score; best = el; }
   }
   if (!best) return false;
-  // into another row: its card nearest the screen's left edge that's in view
-  // would be a jump; land on the one that was focused there last, if it shows
   const row = rowOf(best);
-  if (!sideways && row && row !== curRow && row.dataset.last) {
+  if (!sideways && row && !row.valoRow && row.dataset.last) {
     const last = row.querySelector('.f[data-k="' + cssEscape(row.dataset.last) + '"]');
     if (last && visibleIn(last, row)) best = last;
   }
   focus(best);
   return true;
+}
+
+/** The card of `row` to land on from `a`: the one focused there last if it shows, else the nearest across. */
+function enter(row, a) {
+  const r = row.valoRow;
+  const last = r.grid ? -1 : r.cards.findIndex(c => c.k === row.dataset.last);
+  if (last >= 0) {
+    const el = cardAt(row, last);
+    if (visibleIn(el, row)) return el;
+  }
+  return cardAt(row, indexNear(row, a.left + a.width / 2));
 }
 
 function overlapX(a, b) {
@@ -155,6 +166,7 @@ function visibleIn(el, box) {
  * the top (`data-top`, in rem, how far down).
  */
 export function reveal(el) {
+  let down = false;
   for (let p = el.parentElement; p && p.id !== "app"; p = p.parentElement) {
     const across = p.classList.contains("hscroll");
     if (!across && !p.classList.contains("vscroll")) continue;
@@ -171,9 +183,13 @@ export function reveal(el) {
       while (sec.parentElement && sec.parentElement !== track) sec = sec.parentElement;
       // the first section stays where it is, so nothing above it scrolls off
       scrollTo(p, "y", sec === track.firstElementChild ? 0 : at.y + rect(sec).top - r.top - rem(p.dataset.top || 0));
+      if (scrolled(track).y !== at.y) down = true;
     }
   }
-  artworkSoon();
+  // sideways only this row changes; after a scroll up or down any may
+  const row = rowOf(el);
+  if (row && row.valoRow && !down) fill(row, true);
+  else if (down) fillRows(topLayer() || document);
 }
 
 /** px for `n` rem (1rem is a 960th of the screen's width). */
