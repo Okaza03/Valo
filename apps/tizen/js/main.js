@@ -7,6 +7,9 @@ import { profilesScreen } from "./screens/profiles.js";
 import { homeScreen } from "./screens/home.js";
 import { detailsScreen } from "./screens/details.js";
 import { playerScreen } from "./screens/player.js";
+import { gridScreen, searchScreen, streamingScreen } from "./screens/browse.js";
+import { personScreen, profileScreen } from "./screens/people.js";
+import { showPopups } from "./popups.js";
 import { loadWebapis } from "./video.js";
 
 const KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACK: 10009, ESC: 27, BACKSPACE: 8 };
@@ -28,6 +31,11 @@ function create(s) {
     case "profiles": return profilesScreen(model, s);
     case "home": return homeScreen(model);
     case "details": return detailsScreen(model, s);
+    case "grid": return gridScreen(model, s);
+    case "streaming": return streamingScreen(model);
+    case "search": return searchScreen(model);
+    case "person": return personScreen(model, s);
+    case "profile": return profileScreen(model);
     case "player": return playerScreen(model, s);
     default: return loadingScreen(s);
   }
@@ -66,6 +74,8 @@ function render() {
   } else {
     page.update();
   }
+  // never over a menu, or another of them
+  if (topLayer() === page.el) showPopups(model);
 }
 
 function screenEntry(page) {

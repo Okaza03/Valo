@@ -163,7 +163,8 @@ function visibleIn(el, box) {
 /**
  * Scroll `el`'s rows and lists so it's in view: a row (class hscroll) keeps it
  * at least a card from its edges, a list (class vscroll) puts its section near
- * the top (`data-top`, in rem, how far down).
+ * the top (`data-top`, in rem, how far down), or, with `data-pad`, only keeps
+ * it that far from its edges.
  */
 export function reveal(el) {
   let down = false;
@@ -177,6 +178,11 @@ export function reveal(el) {
       if (e.right > r.right - pad) scrollTo(p, "x", at.x + e.right - (r.right - pad));
       else if (e.left < r.left + pad) scrollTo(p, "x", at.x - (r.left + pad - e.left));
       if (p.dataset.row) p.dataset.last = el.dataset.k;
+    } else if (p.dataset.pad) {
+      // a menu, say: no further than it takes
+      const pad = rem(p.dataset.pad);
+      if (e.bottom > r.bottom - pad) scrollTo(p, "y", at.y + e.bottom - (r.bottom - pad));
+      else if (e.top < r.top + pad) scrollTo(p, "y", at.y - (r.top + pad - e.top));
     } else {
       // the section the element is in (a direct child of the track)
       let sec = el;

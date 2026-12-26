@@ -2,7 +2,7 @@
 // cards per page, and every one costs a TV memory and time on each move, so
 // a row knows all its cards but makes only those on the screen and next to
 // it, and takes the others off the page again.
-import { h, scroller } from "./dom.js";
+import { scroller } from "./dom.js";
 import { rect, scrolled, rem } from "./focus.js";
 
 /** Cards made ahead to either side of the ones that show. */
@@ -14,7 +14,7 @@ const AHEAD = 2;
  * where up and down stay in the same column.
  */
 export function cardRow(props, cards, o) {
-  const el = scroller("hscroll cards", Object.assign({ "data-row": "1" }, props), null);
+  const el = scroller("hscroll cards" + (o.grid ? " still" : ""), Object.assign({ "data-row": "1" }, props), null);
   const gap = o.gap || 16, step = o.width + gap;
   el.valoRow = { cards, els: new Map(), step, width: o.width, grid: !!o.grid };
   el.style.height = o.height + 10 + "rem";

@@ -95,6 +95,49 @@ export function card(k, media, o) {
     o.sub ? h("div", { class: "sub one" }, o.sub) : null);
 }
 
+/** A person in a cast row: a round photo (or initial), their name and part. Cards are 120 rem wide. */
+export function personCard(k, media, name, photo, role, onclick) {
+  return h("div", { k, class: "card person", style: "width:120rem", onclick },
+    round(name, photo, media, 96),
+    h("div", { class: "title one" }, name),
+    role ? h("div", { class: "sub one" }, role) : null);
+}
+
+/** A round photo, `size` rem across, or the name's initial. */
+export function round(name, photo, media, size) {
+  const px = "width:" + size + "rem;height:" + size + "rem;";
+  return h("div", { class: "art round", style: px + (photo ? "" : "background:" + colorFor(name) + ";font-size:" + size * 0.36 + "rem") },
+    photo ? art(photo, media, size) : (name.charAt(0).toUpperCase() || "?"));
+}
+
+/** "Movies  12" over a row. */
+export function rowTitle(text, count) {
+  return h("div", { class: "row-title mono" }, text, count != null ? h("span", { class: "count" }, String(count)) : null);
+}
+
+/** A block of text the remote can land on, so a list scrolls down to it. `rows`: [label, value, gold]. */
+export function panel(k, title, rows, more) {
+  return h("div", { k, class: "info" }, h("div", { class: "kicker mono" }, title),
+    (rows || []).map(r => h("div", { class: "kv" }, h("div", null, r[0]), h("div", { class: "clamp" + (r[2] ? " gold" : "") }, r[1]))), more);
+}
+
+const group = n => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, ",");
+/** "$160,000,000" */
+export const money = n => "$" + group(n);
+
+/** "1.4 GB" */
+export function bytes(n) {
+  return n >= 1073741824 ? (n / 1073741824).toFixed(1) + " GB" : n >= 1048576 ? Math.round(n / 1048576) + " MB" : Math.round(n / 1024) + " KB";
+}
+
+/** "just now", "3 hours ago", "yesterday", "12 days ago", from unix seconds */
+export function ago(t) {
+  const s = Math.max(0, Date.now() / 1000 - t);
+  const n = (by, unit) => { const c = Math.floor(s / by); return c + " " + unit + (c === 1 ? "" : "s") + " ago"; };
+  return s < 60 ? "just now" : s < 3600 ? n(60, "minute") : s < 86400 ? n(3600, "hour") : s < 172800 ? "yesterday"
+    : s < 5184000 ? n(86400, "day") : s < 31536000 ? n(2592000, "month") : n(31536000, "year");
+}
+
 export function fmtRuntime(seconds) {
   const m = Math.round(seconds / 60);
   return m >= 60 ? Math.floor(m / 60) + "h " + (m % 60) + "m" : m + "m";
@@ -108,7 +151,7 @@ export function metaLine(item) {
     if (item.duration > 0) out.push(fmtRuntime(item.duration));
   } else {
     const n = item.seasons.filter(s => s.number !== FEATURETTES).length;
-    out.push(n + " season" + (n === 1 ? "" : "s"));
+    if (n) out.push(n + " season" + (n === 1 ? "" : "s"));
   }
   if (item.rating) out.push(item.rating);
   if (item.score != null) out.push("★ " + Number(item.score).toFixed(1));

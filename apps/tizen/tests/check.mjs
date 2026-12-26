@@ -1,0 +1,33 @@
+// Checks for the parts that work without a TV: node apps/tizen/tests/check.mjs
+import assert from "node:assert";
+
+globalThis.window = globalThis;
+const { parseSubs, textAt, delayText } = await import("../js/subs.js");
+const { newer, seasonsLabel, summary } = await import("../js/notes.js");
+const { langCode, merge } = await import("../js/discover.js");
+const { gridTitles, personIn } = await import("../js/info.js");
+
+const srt = parseSubs("\ufeff1\r\n00:00:01,500 --> 00:00:03,000\r\n<i>Hi</i> &amp; bye\r\nyou\r\n\r\n2\r\n01:00:00,000 --> 01:00:01,000\r\n{\\an8}Late\r\n");
+assert.deepStrictEqual(srt, [{ start: 1.5, end: 3, text: "Hi & bye\nyou" }, { start: 3600, end: 3601, text: "Late" }]);
+assert.equal(textAt(srt, 2), "Hi & bye\nyou");
+assert.equal(textAt(srt, 3), "");
+assert.equal(parseSubs("WEBVTT\n\n00:01.000 --> 00:02.000 align:start\nHey\n")[0].start, 1);
+assert.deepStrictEqual(parseSubs("[Script Info]\n[Events]\nFormat: Layer, Start, End, Text\nDialogue: 0,0:00:01.00,0:00:02.00,{\\b1}One, two\\Nthree\n"),
+  [{ start: 1, end: 2, text: "One, two\nthree" }]);
+assert.equal(delayText(-1500), "1.5 s earlier");
+
+assert(newer("0.16.0", "0.15.9") && !newer("0.15.0", "0.15.0"));
+assert.equal(seasonsLabel([1, 2, 3]), "Seasons 1–3");
+assert.equal(summary(2, 1, 0, 0), "2 new movies and 1 new series");
+assert.equal(langCode("eng"), "en");
+assert.deepStrictEqual(merge([["a", "b"], ["b", "c"]].map(l => l.map(id => ({ id })))).map(i => i.id || i), ["a", "b", "c"]);
+
+const film = (id, year, maker, status) => ({ id, year, kind: "movie", title: id, genres: ["Drama"], director: maker, creators: [], cast: [{ name: "Ann", character: id }], status });
+const all = [film("a", 2001, null, "watched"), film("b", null, "Zed", "unwatched"), film("c", 1999, "Bo", "unwatched")];
+const ids = g => gridTitles({ status: i => i.status }, Object.assign({ filter: "all", sort: "title", desc: false, genre: null }, g), all).items.map(i => i.id).join("");
+assert.equal(ids({}), "abc");
+assert.equal(ids({ sort: "year", desc: true }), "acb");
+assert.equal(ids({ sort: "maker" }), "cba");
+assert.equal(ids({ filter: "unwatched" }), "bc");
+assert.equal(personIn({ all }, "ann").movies.length, 3);
+console.log("ok");

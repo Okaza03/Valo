@@ -91,6 +91,8 @@ jobs:
             echo "::error::Chromium 63 doesn't know these: use margins, left/top/right/bottom and padding-top"
             exit 1
           fi
+      - name: Subtitles, lists and notes
+        run: node apps/tizen/tests/check.mjs
       - name: TizenBrew finds the app
         run: |
           node -e '

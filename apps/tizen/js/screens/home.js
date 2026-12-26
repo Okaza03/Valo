@@ -3,7 +3,7 @@
 // for its menu (apps/androidtv ui/Home.kt).
 import { h, card, metaLine, art, logo, scroller, moving } from "../dom.js";
 import { cardRow, cardHeight } from "../rows.js";
-import { Page, topBar, menu } from "../ui.js";
+import { Page, topBar, menu, listItem } from "../ui.js";
 import { focused, scrollNow } from "../focus.js";
 
 /** Focus stays on a card this long before the page's top shows its title. */
@@ -42,7 +42,7 @@ export function homeScreen(model) {
     rows = model.homeRows(model.library);
     const now = {
       library: model.library, moving: moving.art,
-      rest: JSON.stringify([model.shownName, model.client.name, rows], (k, v) => (k === "item" ? undefined : v)),
+      rest: JSON.stringify([model.shownName, model.client.name, model.discover.sources().length, rows], (k, v) => (k === "item" ? undefined : v)),
     };
     const is = !!drawn && drawn.library === now.library && drawn.moving === now.moving && drawn.rest === now.rest;
     drawn = now;
@@ -118,9 +118,4 @@ export function homeScreen(model) {
     if (f && second && second.contains(f)) scrollNow(list, "y", 0);
   };
   return page;
-}
-
-/** "Add to My list" or "Remove from My list". */
-export function listItem(model, i) {
-  return { text: model.onList(i.id) ? "Remove from My list" : "Add to My list", onclick: () => model.toggleList(i.id) };
 }

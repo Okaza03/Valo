@@ -1,6 +1,6 @@
 # Valo for Samsung TVs
 
-The Samsung TV app (Tizen 5.0 and newer, so 2019 TVs onwards). It is made for the remote and works like the Android TV app; this first version has sign-in, profiles (with PINs), Home, the details pages and the player. The rest of the Android TV app follows.
+The Samsung TV app (Tizen 5.0 and newer, so 2019 TVs onwards). It is made for the remote and works like the Android TV app, with the same pages and features.
 
 ## Installing
 
@@ -35,7 +35,7 @@ The app is a web page on the TV itself, so it talks to your server across origin
 
 | Key | Does |
 | --- | --- |
-| Arrows, OK | move, choose. Hold OK on a card for more: add to or remove from My list, remove from Continue watching, or on an episode play it from the beginning. |
+| Arrows, OK | move, choose. Hold OK on a card for more: add to or remove from My list, remove from Continue watching, or on an episode play it from the beginning. Hold it while watching for subtitles, their timing, and audio tracks. |
 | Back | go back (in the player, stop and leave) |
 | Play, Pause, Play/Pause, Stop | in the player |
 | Rewind, Fast-forward, Left, Right | skip 10 seconds (press more to go further) |
@@ -53,5 +53,7 @@ To try it on a computer, serve the repository's root (`python3 -m http.server`) 
 The installed app starts from its own page, [packaging/tizen/index.html](../../packaging/tizen/index.html), which does the same with a packaged copy to fall back on. That page doesn't update, so `app.css` and `js/main.js` have to stay where they are, and `main.js` has to work with that page's `#app` and `#avplayer`. See [packaging/tizen](../../packaging/tizen/README.md).
 
 A 2019 TV is slow and short of memory, so a page keeps little alive: only the cards on and next to the screen exist (`js/rows.js`), and artwork is shrunk to the size it shows at before it's put on the page, one picture at a time (`js/artwork.js`): a full-size poster is 24 MB in memory; rows and lists scroll by moving one element with a CSS transform (`js/focus.js`); and the top of Home follows the remote only once it rests. Measure a change there in Chromium 63 itself, with the CPU slowed down.
+
+`tests/check.mjs` checks the parts that work without a TV (`node apps/tizen/tests/check.mjs`).
 
 `js/video.js` plays with Samsung's AVPlay when the TV offers it (better at MKV, HEVC and surround sound) and falls back to an HTML `<video>`.
