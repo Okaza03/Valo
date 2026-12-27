@@ -1,8 +1,9 @@
 // The home page: the focused title's artwork and details on top, rows of
 // titles below, in the order the server's admin picked. Hold OK on a card
 // for its menu (apps/androidtv ui/Home.kt).
-import { h, card, metaLine, art, scroller, moving } from "../dom.js";
-import { Page, topBar, menu } from "../ui.js";
+import { h, card, metaLine, art, logo, scroller, moving } from "../dom.js";
+import { cardRow, cardHeight } from "../rows.js";
+import { Page, topBar, menu, listItem } from "../ui.js";
 import { focused, scrollNow } from "../focus.js";
 
 /** Focus stays on a card this long before the page's top shows its title. */
@@ -26,9 +27,9 @@ export function homeScreen(model) {
     while (backdrop.firstChild) backdrop.removeChild(backdrop.firstChild);
     if (!item) return;
     const bd = item.backdrop || item.poster;
-    if (bd) [].concat(art(bd, media)).forEach(n => backdrop.appendChild(n));
+    if (bd) [].concat(art(bd, media, 640)).forEach(n => backdrop.appendChild(n));
     hero.appendChild(item.logo
-      ? h("img", { class: "logo", src: media(item.logo), alt: item.title })
+      ? logo(item.logo, media, item.title)
       : h("h1", { class: "clamp" }, item.title));
     hero.appendChild(h("div", { class: "meta" }, metaLine(item)));
     hero.appendChild(h("div", { class: "overview clamp" }, item.overview));
@@ -41,7 +42,7 @@ export function homeScreen(model) {
     rows = model.homeRows(model.library);
     const now = {
       library: model.library, moving: moving.art,
-      rest: JSON.stringify([model.shownName, model.client.name, rows], (k, v) => (k === "item" ? undefined : v)),
+      rest: JSON.stringify([model.shownName, model.client.name, model.discover.sources().length, rows], (k, v) => (k === "item" ? undefined : v)),
     };
     const is = !!drawn && drawn.library === now.library && drawn.moving === now.moving && drawn.rest === now.rest;
     drawn = now;
@@ -58,21 +59,27 @@ export function homeScreen(model) {
       rows.length ? null : h("div", { class: "muted", style: "margin:0 var(--edge);font-size:18rem" }, "No movies or series were found on this server."),
       rows.map(row => h("section", null,
         h("div", { class: "row-title mono" }, row.title),
-        scroller("hscroll", { "data-sk": "row/" + row.title, "data-row": "1" },
-          row.cards.map(c => {
-            const el = card(c.key, media, {
-              title: c.title, sub: c.sub, art: c.art, progress: c.progress, watched: c.watched,
-              width: row.wide ? 200 : 112, ratio: row.wide ? 9 / 16 : 1.5, plays: row.wide,
-              onclick: () => model.push(c.open),
-            });
-            el.addEventListener("focus", () => heroSoon(c.item));
-            el.hold = () => menu(cardMenu(c), el, el);
-            return el;
-          }))))]);
+        titleRow(row)))]);
     const tree = h("div", { class: "layer", style: "display:flex;flex-direction:column" },
       backdrop, topBar(model, "home"), hero, list);
     showHero(keep || (rows[0] && rows[0].cards[0] ? rows[0].cards[0].item : null));
     return tree;
+  }
+
+  function titleRow(row) {
+    const width = row.wide ? 200 : 112, ratio = row.wide ? 9 / 16 : 1.5;
+    return cardRow({ "data-sk": "row/" + row.title }, row.cards.map(c => ({
+      k: c.key,
+      make: () => {
+        const el = card(c.key, media, {
+          title: c.title, sub: c.sub, art: c.art, progress: c.progress, watched: c.watched,
+          width, ratio, plays: row.wide, onclick: () => model.push(c.open),
+        });
+        el.addEventListener("focus", () => heroSoon(c.item));
+        el.hold = () => menu(cardMenu(c), el, el);
+        return el;
+      },
+    })), { width, height: cardHeight(width, ratio) });
   }
 
   function cardMenu(c) {
@@ -86,8 +93,7 @@ export function homeScreen(model) {
   }
 
   const page = new Page(build, () => {
-    const first = document.querySelector("#app .rows .card");
-    return first ? first.dataset.k : "bar/home";
+    return rows.length && rows[0].cards.length ? rows[0].cards[0].key : "bar/home";
   }, same);
   // opened before focus had rested: nothing more to load for this page now
   const hidden = page.hidden;
@@ -112,9 +118,4 @@ export function homeScreen(model) {
     if (f && second && second.contains(f)) scrollNow(list, "y", 0);
   };
   return page;
-}
-
-/** "Add to My list" or "Remove from My list". */
-export function listItem(model, i) {
-  return { text: model.onList(i.id) ? "Remove from My list" : "Add to My list", onclick: () => model.toggleList(i.id) };
 }

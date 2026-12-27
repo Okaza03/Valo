@@ -6,7 +6,13 @@
 // Both look the same to the player screen:
 //   load(url, startSec), play(), pause(), seek(sec), position(), duration(),
 //   paused(), destroy(); and the callbacks onTime(), onEnded(), onError(msg),
-//   onBuffering(bool), onReady().
+//   onBuffering(bool), onReady(), onText(words, seconds) for a subtitle track
+//   in the video; now() is position() to the moment, for our own subtitles;
+//   tracks() lists the video's {audio, text} as {index, language, label, on},
+//   pickAudio(index), pickText(index or null); suspend() and restore() when
+//   the TV's Home button puts the app away and back.
+
+import { langCode, langName } from "./discover.js";
 
 let webapisTried = null;
 
@@ -76,7 +82,12 @@ class HtmlPlayer {
   paused() { return this.v.paused; }
   seek(sec) { try { this.v.currentTime = Math.max(0, sec); } catch (e) { /* not seekable yet */ } }
   position() { return this.v.currentTime || 0; }
+  now() { return this.position(); }
   duration() { const d = this.v.duration; return isFinite(d) ? d : 0; }
+  // a browser doesn't say which tracks a file has
+  tracks() { return { audio: [], text: [] }; }
+  suspend() { this.pause(); }
+  restore() {}
 
   destroy() {
     this.v.removeAttribute("src");
@@ -112,13 +123,20 @@ class AvPlayer {
         onstreamcompleted: () => on.onEnded(),
         onerror: e => on.onError("Can't play this: " + e),
         onevent: () => {},
+        onsubtitlechange: (ms, words) => { if (this.textOn) on.onText(String(words || ""), Number(ms) / 1000); },
       });
+      this.url = url;
       on.onBuffering(true);
       av.prepareAsync(() => {
         this.ready = true;
         this.dur = av.getDuration() / 1000;
-        on.onReady();
-        const go = () => { av.play(); this.isPaused = false; on.onBuffering(false); };
+        const go = () => {
+          av.play();
+          this.isPaused = false;
+          on.onBuffering(false);
+          // tracks can only be picked once it plays
+          on.onReady();
+        };
         if (start > 0) av.seekTo(Math.floor(start * 1000), go, go);
         else go();
       }, e => on.onError("Can't play this: " + e));
@@ -160,6 +178,52 @@ class AvPlayer {
 
   position() {
     return this.pos;
+  }
+
+  now() {
+    if (this.seeking) return this.pos;
+    try { return this.av.getCurrentTime() / 1000; } catch (e) { return this.pos; }
+  }
+
+  tracks() {
+    const out = { audio: [], text: [] };
+    try {
+      const on = this.av.getCurrentStreamInfo().filter(t => t.type === "AUDIO").map(t => t.index);
+      for (const t of this.av.getTotalTrackInfo()) {
+        if (t.type !== "AUDIO" && t.type !== "TEXT") continue;
+        let x = {};
+        try { x = JSON.parse(t.extra_info) || {}; } catch (e) { /* no details */ }
+        const code = String(x.language || x.track_lang || "").trim();
+        const language = code && code !== "und" ? langCode(code) : null;
+        const l = t.type === "AUDIO" ? out.audio : out.text;
+        const ch = { 1: "mono", 2: "stereo", 6: "5.1", 8: "7.1" }[x.channels];
+        l.push({
+          index: t.index, language, on: on.indexOf(t.index) >= 0,
+          label: [language ? langName(language) : "Track " + (l.length + 1), t.type === "AUDIO" ? ch : null].filter(Boolean).join(" · "),
+        });
+      }
+    } catch (e) { /* this TV doesn't say */ }
+    return out;
+  }
+
+  pickAudio(index) {
+    this.av.setSelectTrack("AUDIO", index);
+  }
+
+  pickText(index) {
+    this.textOn = index != null;
+    if (index != null) this.av.setSelectTrack("TEXT", index);
+    // off, the TV would go on sending them
+    try { this.av.setSilentSubtitle(index == null); } catch (e) { /* older TVs */ }
+  }
+
+  suspend() {
+    this.pause();
+    try { this.av.suspend(); } catch (e) { /* not playing */ }
+  }
+
+  restore() {
+    try { this.av.restore(this.url, Math.floor(this.pos * 1000), true); } catch (e) { /* it kept it */ }
   }
 
   duration() {

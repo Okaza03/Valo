@@ -1,6 +1,6 @@
 // Building the page, and how numbers, dates and titles are written
 // (apps/androidtv ui/Look.kt).
-import { lazy } from "./artwork.js";
+import { picture } from "./artwork.js";
 
 /**
  * An element: h("div", {class: "x", onclick: f, k: "focus key"}, child, …).
@@ -66,15 +66,14 @@ export function colorFor(s) {
 export const moving = { art: new Set() };
 
 /**
- * An image filling its box, the MOVING band over it while its title is being
- * moved. `later`: it's a card's, loaded when the card comes near the screen.
+ * An image filling its box, `width` rem wide, the MOVING band over it while
+ * its title is being moved.
  */
-export function art(url, media, later) {
+export function art(url, media, width) {
   if (!url) return null;
-  const img = later ? lazy(h("img", { alt: "" }), media(url)) : h("img", { src: media(url), alt: "" });
+  const img = h("img", { alt: "" });
   img.addEventListener("error", () => { img.style.visibility = "hidden"; });
-  // a card's is loaded again when it comes back near the screen
-  img.addEventListener("load", () => { img.style.visibility = ""; });
+  picture(img, media(url), width);
   if (!moving.art.has(url)) return img;
   return [img, h("div", { class: "moving" }, h("div", null, "MOVING"))];
 }
@@ -85,7 +84,7 @@ export function art(url, media, later) {
  */
 export function card(k, media, o) {
   const box = h("div", { class: "art", style: "padding-top:" + (o.ratio * 100).toFixed(3) + "%" });
-  if (o.art) add(box, art(o.art, media, true));
+  if (o.art) add(box, art(o.art, media, o.width));
   else add(box, h("div", { class: "placeholder", style: "background:" + colorFor(o.title) }, h("span", null, o.title)));
   if (o.watched) add(box, h("div", { class: "sash" }, h("div", null, "WATCHED")));
   if (o.progress > 0) add(box, h("div", { class: "bar" }, h("div", { style: "width:" + Math.min(100, o.progress * 100) + "%" })));
@@ -94,6 +93,49 @@ export function card(k, media, o) {
     box,
     h("div", { class: "title one" }, o.title),
     o.sub ? h("div", { class: "sub one" }, o.sub) : null);
+}
+
+/** A person in a cast row: a round photo (or initial), their name and part. Cards are 120 rem wide. */
+export function personCard(k, media, name, photo, role, onclick) {
+  return h("div", { k, class: "card person", style: "width:120rem", onclick },
+    round(name, photo, media, 96),
+    h("div", { class: "title one" }, name),
+    role ? h("div", { class: "sub one" }, role) : null);
+}
+
+/** A round photo, `size` rem across, or the name's initial. */
+export function round(name, photo, media, size) {
+  const px = "width:" + size + "rem;height:" + size + "rem;";
+  return h("div", { class: "art round", style: px + (photo ? "" : "background:" + colorFor(name) + ";font-size:" + size * 0.36 + "rem") },
+    photo ? art(photo, media, size) : (name.charAt(0).toUpperCase() || "?"));
+}
+
+/** "Movies  12" over a row. */
+export function rowTitle(text, count) {
+  return h("div", { class: "row-title mono" }, text, count != null ? h("span", { class: "count" }, String(count)) : null);
+}
+
+/** A block of text the remote can land on, so a list scrolls down to it. `rows`: [label, value, gold]. */
+export function panel(k, title, rows, more) {
+  return h("div", { k, class: "info" }, h("div", { class: "kicker mono" }, title),
+    (rows || []).map(r => h("div", { class: "kv" }, h("div", null, r[0]), h("div", { class: "clamp" + (r[2] ? " gold" : "") }, r[1]))), more);
+}
+
+const group = n => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, ",");
+/** "$160,000,000" */
+export const money = n => "$" + group(n);
+
+/** "1.4 GB" */
+export function bytes(n) {
+  return n >= 1073741824 ? (n / 1073741824).toFixed(1) + " GB" : n >= 1048576 ? Math.round(n / 1048576) + " MB" : Math.round(n / 1024) + " KB";
+}
+
+/** "just now", "3 hours ago", "yesterday", "12 days ago", from unix seconds */
+export function ago(t) {
+  const s = Math.max(0, Date.now() / 1000 - t);
+  const n = (by, unit) => { const c = Math.floor(s / by); return c + " " + unit + (c === 1 ? "" : "s") + " ago"; };
+  return s < 60 ? "just now" : s < 3600 ? n(60, "minute") : s < 86400 ? n(3600, "hour") : s < 172800 ? "yesterday"
+    : s < 5184000 ? n(86400, "day") : s < 31536000 ? n(2592000, "month") : n(31536000, "year");
 }
 
 export function fmtRuntime(seconds) {
@@ -109,7 +151,7 @@ export function metaLine(item) {
     if (item.duration > 0) out.push(fmtRuntime(item.duration));
   } else {
     const n = item.seasons.filter(s => s.number !== FEATURETTES).length;
-    out.push(n + " season" + (n === 1 ? "" : "s"));
+    if (n) out.push(n + " season" + (n === 1 ? "" : "s"));
   }
   if (item.rating) out.push(item.rating);
   if (item.score != null) out.push("★ " + Number(item.score).toFixed(1));
@@ -153,6 +195,11 @@ export function clock(sec) {
 /** A row of cards or a list that scrolls (see focus.js): `cls` is hscroll or vscroll. */
 export function scroller(cls, props, children) {
   return h("div", Object.assign({ class: cls }, props), h("div", { class: "track" }, children));
+}
+
+/** A title's logo, in place of its name. */
+export function logo(url, media, title) {
+  return picture(h("img", { class: "logo", alt: title }), media(url), 400, "image/png");
 }
 
 /** A short message at the bottom of the screen. */

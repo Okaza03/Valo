@@ -3,7 +3,9 @@
 // (apps/androidtv Model.kt and ui/HomeRows.kt).
 import { Client, normalize, episodesOf } from "./api.js";
 import { prefs, Progress, Lists, inProgress, watched as isWatched, started, fraction } from "./store.js";
-import { moving, fmtRuntime, epCode } from "./dom.js";
+import { moving, fmtRuntime, epCode, toast } from "./dom.js";
+import { Discover, isRemote } from "./discover.js";
+import { newer, notesSince } from "./notes.js";
 
 /** Send our changes at most this often; playback saves every few seconds. */
 const PUSH_EVERY_MS = 15000;
@@ -13,6 +15,8 @@ const PULL_EVERY_MS = 60000;
 /**
  * Screens: {name: "loading", message} | {name: "setup", error} | {name: "login", error}
  * | {name: "profiles", error} | {name: "home"} | {name: "details", itemId}
+ * | {name: "grid", kind: "movie" or "series"} | {name: "streaming"} | {name: "search"}
+ * | {name: "person", person: their name} | {name: "profile"}
  * | {name: "player", itemId, episodeId, fromStart}
  */
 export class Model {
@@ -35,9 +39,29 @@ export class Model {
     this.loadedAt = 0;
     this.timer = null;
     this.syncing = false;
+    this.discover = new Discover(this);
+    /** The grid pages' choices, kept while you look at a title. */
+    this.grids = { movie: gridChoices(), series: gridChoices() };
+    /** The Streaming page's: a service's name, and "movie", "series" or null for both. */
+    this.streaming = { service: null, kind: null };
+    this.query = "";
+    /** null while loading, a list, or {error}, {unsupported}. */
+    this.devices = null;
+    /** An admin asked for a new password: asked each time the app opens. */
+    this.askPassword = false;
+    this.clearArrivals();
+    /** "What's new" after an update; empty when there's nothing to show. */
+    this.whatsNew = [];
   }
 
   start() {
+    const version = window.VALO_VERSION;
+    if (version) {
+      // versions before 0.16.0 didn't keep it: with a server set up, that's an update
+      const seen = prefs.seenVersion || (prefs.server == null ? version : "0.15.0");
+      if (newer(version, seen)) this.whatsNew = notesSince(seen, version);
+      if (!this.whatsNew.length) prefs.seenVersion = version;
+    }
     const saved = prefs.server;
     if (saved == null) this.replace({ name: "setup" });
     else this.connect(saved, true);
@@ -57,6 +81,12 @@ export class Model {
 
   push(s) {
     this.stack.push(this.playable(s));
+    this.changed();
+  }
+
+  /** A page from the top bar, over Home. */
+  openTab(s) {
+    this.stack = s.name === "home" ? [s] : [{ name: "home" }, s];
     this.changed();
   }
 
@@ -143,23 +173,32 @@ export class Model {
     if (!c) return;
     if (!this.library) this.replace({ name: "loading", message: "Loading " + c.name + "…" });
     this.busy = true;
+    const prefix = this.prefix();
     let lib;
     try {
       lib = await c.library();
     } catch (e) {
       this.busy = false;
+      if (c !== this.client) return;
       if (e.unauthorized) this.signedOut(e.message);
       else if (!this.library) this.replace({ name: "setup", error: e.message });
       return;
     }
     this.busy = false;
+    // another profile or server by now
+    if (c !== this.client || prefix !== this.prefix()) return;
     const first = !this.library;
     this.loadedAt = Date.now();
+    this.noteArrivals(lib);
     this.library = lib;
+    this.discover.onLibrary(lib);
     moving.art = lib.movingArt();
-    if (first) this.replace({ name: "home" });
-    else this.changed();
+    if (first) {
+      this.replace({ name: "home" });
+      this.checkAccount(c);
+    } else this.changed();
     this.pullNow();
+    this.discover.reload(c);
     c.layout().then(l => { this.layout = l; this.changed(); }).catch(() => {});
   }
 
@@ -169,9 +208,7 @@ export class Model {
   async chooseProfile(error) {
     const c = this.client;
     if (!c) return;
-    this.library = null;
-    this.profile = null;
-    this.profiles = null;
+    this.forget();
     this.replace({ name: "profiles", error });
     this.busy = true;
     try {
@@ -229,9 +266,7 @@ export class Model {
   signedOut(message) {
     if (this.client) this.client.token = null;
     prefs.token = null;
-    this.library = null;
-    this.profile = null;
-    this.profiles = null;
+    this.forget();
     this.replace({ name: "login", error: message });
   }
 
@@ -246,11 +281,132 @@ export class Model {
   changeServer() {
     if (this.client) this.client.logout();
     this.client = null;
+    this.forget();
+    prefs.token = null;
+    this.replace({ name: "setup" });
+  }
+
+  /** Another account, profile or server: nothing of this one stays. */
+  forget() {
     this.library = null;
     this.profile = null;
     this.profiles = null;
-    prefs.token = null;
-    this.replace({ name: "setup" });
+    this.devices = null;
+    this.query = "";
+    this.askPassword = false;
+    this.grids = { movie: gridChoices(), series: gridChoices() };
+    this.streaming = { service: null, kind: null };
+    this.clearArrivals();
+    this.discover.reset();
+  }
+
+  /** Add (`id` null) or change a profile, or delete it (`p` null). `done` hears the error, or null once it's saved. */
+  async saveProfile(id, p, done) {
+    const c = this.client;
+    if (!c || this.busy) return;
+    this.busy = true;
+    this.changed();
+    let error = null;
+    try {
+      if (p) await c.saveProfile(id, p);
+      else await c.deleteProfile(id);
+      this.profiles = (await c.profiles()) || this.profiles;
+    } catch (e) {
+      error = e.message;
+    }
+    this.busy = false;
+    done(error);
+  }
+
+  // --------------------------------------------------------------- account
+
+  async checkAccount(c) {
+    if (!c.token) return;
+    const me = await c.me().catch(() => null);
+    // a kids profile can't change the account's password
+    if (!me || !me.must_change_password || (this.profile && this.profile.kid) || c !== this.client) return;
+    this.askPassword = true;
+    this.changed();
+  }
+
+  async loadDevices() {
+    const c = this.client;
+    let d;
+    try {
+      const l = await c.sessions();
+      d = Array.isArray(l) ? l.sort((a, b) => !!b.current - !!a.current) : { unsupported: true };
+    } catch (e) {
+      if (c !== this.client) return;
+      if (e.unauthorized) return this.signedOut(e.message);
+      d = { error: e.message };
+    }
+    if (c !== this.client) return;
+    this.devices = d;
+    this.changed();
+  }
+
+  async signOutDevice(d) {
+    if (d.current) return this.signOut();
+    try {
+      await this.client.endSession(String(d.id));
+      toast((d.device || "That device") + " is signed out");
+    } catch (e) {
+      toast(e.message);
+    }
+    if (this.client) this.loadDevices();
+  }
+
+  closeWhatsNew() {
+    this.whatsNew = [];
+    prefs.seenVersion = window.VALO_VERSION;
+  }
+
+  // -------------------------------------------------------------- arrivals
+
+  clearArrivals() {
+    /** Newly added titles, by id, waiting to be shown. */
+    this.arrivals = [];
+    /** Seasons added to series the user already knew, by series id. */
+    this.newSeasons = {};
+    /** Titles taken off the server since, as id to name. */
+    this.departures = {};
+  }
+
+  /** A library (re)loaded: queue what's new and what's gone since last time. The first load only remembers it. */
+  noteArrivals(lib) {
+    const prefix = this.prefix(), now = knownIds(lib), old = this.lists.known(prefix);
+    const names = {};
+    lib.all.forEach(i => { names[i.id] = i.year ? i.title + " (" + i.year + ")" : i.title; });
+    if (!old) {
+      this.lists.setKnown(prefix, now);
+      this.lists.nameAll(prefix, names);
+      return;
+    }
+    for (const i of lib.all) {
+      const queue = () => { if (this.arrivals.indexOf(i.id) < 0) this.arrivals.push(i.id); };
+      if (!old.has(i.id)) {
+        queue();
+        continue;
+      }
+      const added = i.seasons.map(s => s.number).filter(n => !old.has(i.id + "#S" + n));
+      if (!added.length) continue;
+      queue();
+      this.newSeasons[i.id] = added;
+    }
+    this.arrivals = this.arrivals.filter(id => now.has(id));
+    this.departures = {};
+    old.forEach(id => {
+      if (id.indexOf("#S") >= 0 || now.has(id)) return;
+      const n = this.lists.name(prefix, id);
+      if (n) this.departures[id] = n;
+    });
+    this.lists.nameAll(prefix, names);
+  }
+
+  /** The arrivals were shown: they count as seen. */
+  closeArrivals() {
+    if (this.library) this.lists.setKnown(this.prefix(), knownIds(this.library));
+    this.clearArrivals();
   }
 
   /** Back on the TV after a while: titles may have come or gone. */
@@ -291,6 +447,28 @@ export class Model {
   watched(item) {
     const e = item.kind === "movie" ? this.entry(item.id) : null;
     return !!e && isWatched(e);
+  }
+
+  /** Everything watched or started, newest first: [id, entry]. */
+  history() {
+    return this.progress.recent(this.prefix());
+  }
+
+  /** "watched", "started" or "unwatched", by the same rules as the desktop app's filter. */
+  status(item) {
+    if (item.kind === "movie") {
+      const e = this.entry(item.id);
+      return e && isWatched(e) ? "watched" : e && inProgress(e) ? "started" : "unwatched";
+    }
+    const eps = episodesOf(item).map(e => this.entry(e.id));
+    if (eps.length && eps.every(e => e && isWatched(e))) return "watched";
+    return eps.some(e => e && started(e)) ? "started" : "unwatched";
+  }
+
+  /** Title, a genre's exact name, or a year. */
+  searchHits(lib) {
+    const q = this.query.trim().toLowerCase();
+    return q ? lib.all.filter(i => i.title.toLowerCase().indexOf(q) >= 0 || i.genres.some(g => g.toLowerCase() === q) || String(i.year) === q) : [];
   }
 
   /** What to play next in a series: {episode, season, resume, started}. */
@@ -397,14 +575,16 @@ export class Model {
       cards: items.map(i => {
         const e = i.kind === "movie" ? this.entry(i.id) : null;
         return {
-          key: title + "/" + i.id, item: i, title: i.title, sub: i.year ? String(i.year) : null, art: i.poster,
+          key: title + "/" + i.id, item: i, title: i.title, sub: subOf(i), art: i.poster,
           progress: e && inProgress(e) ? fraction(e) : null, open: { name: "details", itemId: i.id }, watched: this.watched(i),
         };
       }),
     });
     const layout = this.layout;
     const shows = k => layout.hidden.indexOf(k) < 0;
-    for (const key of ordered(layout.order, HOME_ROWS)) {
+    // the addons' catalogs go between the first four rows and the rest
+    const catalogs = this.discover.shown.filter(c => shows(c.key));
+    for (const key of ordered(layout.order, HOME_ROWS.slice(0, 4).concat(catalogs.map(c => c.key), HOME_ROWS.slice(4)))) {
       if (!shows(key)) continue;
       if (key === "continue") {
         const cont = this.continueWatching(lib).map(([item, next]) => {
@@ -442,6 +622,11 @@ export class Model {
           const items = this.shuffled(lib.all.filter(i => i.genres.indexOf(g) >= 0), g).slice(0, 30);
           if (items.length >= 2) out.push(posters(g, items));
         }
+      } else {
+        // titles we have play, the rest can be requested
+        const c = catalogs.find(x => x.key === key);
+        const items = c.ids.slice(0, CATALOG_ROW).map(id => this.discover.find(lib, id)).filter(Boolean);
+        if (items.length) out.push(posters(c.title, items));
       }
     }
     return out;
@@ -537,6 +722,23 @@ export class Model {
 }
 
 export { inProgress, isWatched, started, fraction };
+
+/** Titles per catalog row on Home. */
+const CATALOG_ROW = 40;
+
+const gridChoices = () => ({ filter: "all", sort: "title", desc: false, genre: null });
+
+/** The year under a poster, and whether the title is only an addon's. */
+export function subOf(i) {
+  return [i.year, isRemote(i) ? "not on server" : null].filter(Boolean).join(" · ") || null;
+}
+
+/** Every title's id, and every series' seasons as "<id>#S<number>". */
+function knownIds(lib) {
+  const out = new Set();
+  lib.all.forEach(i => { out.add(i.id); i.seasons.forEach(s => out.add(i.id + "#S" + s.number)); });
+  return out;
+}
 
 /** The home page's own rows in their usual order (their layout keys). */
 const HOME_ROWS = ["continue", "mylist", "recent", "top", "movies", "series", "genres"];

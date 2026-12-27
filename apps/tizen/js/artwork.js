@@ -1,100 +1,114 @@
-// Which cards have their picture loaded. A server's artwork can be 4K, and a
-// home page has hundreds of cards: with all of it loaded a TV runs out of
-// memory, crawls, and in the end closes the app. So only the cards on the
-// screen and those just around it have their picture; the rest let go of it.
-// Rows further off sleep: they keep their place, but their cards aren't laid
-// out or drawn, which every move would otherwise pay for.
-import { rect, scrolled, topLayer } from "./focus.js";
+// Artwork, made small before it's shown. A server's poster can be 2000 × 3000
+// and its backdrop 4K; the browser keeps such a picture whole while it's on
+// the page, 24 and 33 MB each, and with a page of them a TV runs out of memory
+// and closes the app. So one at a time a picture is loaded, drawn at the size
+// it shows at, and only that is kept: some 20 kB.
+import { rect, rem } from "./focus.js";
 
-/** Cards loaded ahead to either side of the ones that show. */
-const AHEAD = 2;
-/** Cards this far off the screen let go of theirs (further, so going back and forth doesn't reload). */
-const KEEP = 5;
-/** Wait for the remote to settle: a held key passes many cards. */
-const SETTLE_MS = 120;
+/** Nothing is loaded until the remote has rested this long: a held key passes many cards. */
+const SETTLE_MS = 250;
+/** Loading at the same time. The unpacking, which takes the memory, is one by one. */
+const AT_ONCE = 3;
+/** Small pictures kept, by address and width. */
+const KEPT = 500;
 
-let timer = null;
+const small = new Map();
+let waiting = [];
+let active = [];
+let unpacking = Promise.resolve();
+let movedAt = 0, timer = null;
 
-/** The picture of a card in a row, loaded once the card comes near the screen. */
-export function lazy(img, src) {
-  img.valoSrc = src;
-  img.classList.add("lazy");
+/** An <img> showing `src` at `width` rem; `type` is "image/png" for one that's see-through. */
+export function picture(img, src, width, type) {
+  const w = Math.round(rem(width));
+  // TMDB has its artwork in smaller sizes too
+  if (w <= 1280) src = src.replace("//image.tmdb.org/t/p/original/", "//image.tmdb.org/t/p/" + (w <= 342 ? "w342" : w <= 780 ? "w780" : "w1280") + "/");
+  const job = { img, src, w, type: type || "image/jpeg", key: w + " " + src, xhr: null };
+  const have = small.get(job.key);
+  if (have) img.src = have;
+  else {
+    waiting.push(job);
+    soon();
+  }
   return img;
 }
 
-function load(img) {
-  if (img.valoSrc && !img.getAttribute("src")) img.src = img.valoSrc;
+/** The remote moved: loading waits for it to rest. */
+export function moved() {
+  movedAt = Date.now();
 }
 
-function unload(img) {
-  if (img.getAttribute("src")) img.removeAttribute("src");
+function soon() {
+  if (timer === null) timer = setTimeout(pump, Math.max(0, movedAt + SETTLE_MS - Date.now()));
 }
 
-/** Bring the pictures in line with what's on the screen, soon. */
-export function artworkSoon() {
-  clearTimeout(timer);
-  timer = setTimeout(() => {
-    const layer = topLayer();
-    if (layer) artwork(layer);
-  }, SETTLE_MS);
+function pump() {
+  timer = null;
+  // cards that have gone from the page don't need theirs any more
+  const here = j => document.body.contains(j.img);
+  active = active.filter(j => {
+    if (here(j)) return true;
+    j.xhr.abort();
+    return false;
+  });
+  waiting = waiting.filter(here);
+  if (!waiting.length) return;
+  if (Date.now() - movedAt < SETTLE_MS) return soon();
+  // what's on the screen first, then what's next to it
+  const shows = j => {
+    const r = rect(j.img);
+    return r.right > 0 && r.left < window.innerWidth && r.bottom > 0 && r.top < window.innerHeight;
+  };
+  waiting = waiting.filter(shows).concat(waiting.filter(j => !shows(j)));
+  while (active.length < AT_ONCE && waiting.length) load(waiting.shift());
 }
 
-/** Bring the pictures in `root` in line with what's on the screen, now. */
-export function artwork(root) {
-  const H = window.innerHeight, W = window.innerWidth;
-  const rows = root.querySelectorAll("[data-row]");
-  // all positions first, then the changes, so the page is laid out once
-  const plan = [];
-  for (let i = 0; i < rows.length; i++) {
-    const r = rect(rows[i]);
-    // the row above and the row below are next
-    plan.push({
-      row: rows[i], height: r.height,
-      onScreen: r.bottom > 0 && r.top < H,
-      shows: r.bottom > -r.height && r.top < H + r.height,
-      near: r.bottom > -3 * r.height && r.top < H + 3 * r.height,
-    });
+function load(job) {
+  const have = small.get(job.key);
+  if (have) {
+    job.img.src = have;
+    return;
   }
-  const loads = [];
-  plan.forEach(p => { if (p.near) wake(p.row); });
-  for (const p of plan) {
-    const track = p.row.firstElementChild, cards = track.children;
-    if (!p.near) {
-      if (p.row.valoAsleep) continue;
-      for (let i = 0; i < cards.length; i++) each(cards[i], unload);
-      p.row.style.height = p.height + "px";
-      track.style.display = "none";
-      p.row.valoAsleep = true;
-      continue;
-    }
-    if (!cards.length || !cards[0].querySelector(".lazy, .placeholder")) continue;
-    const step = cards.length > 1 ? cards[1].offsetLeft - cards[0].offsetLeft : W;
-    const first = Math.floor((scrolled(track).x - cards[0].offsetLeft) / step), last = first + Math.ceil(W / step);
-    for (let i = 0; i < cards.length; i++) {
-      if (p.shows && i >= first - AHEAD && i <= last + AHEAD) {
-        const now = p.onScreen && i >= first && i <= last;
-        each(cards[i], img => loads.push([now ? 0 : 1, img]));
-      } else if (!p.shows || i < first - KEEP || i > last + KEEP) each(cards[i], unload);
-    }
-  }
-  // what's on the screen goes to the server first
-  [0, 1].forEach(turn => loads.forEach(l => { if (l[0] === turn) load(l[1]); }));
+  const done = () => {
+    active = active.filter(j => j !== job);
+    if (waiting.length) soon();
+  };
+  // a host that doesn't let us read its pictures: it loads as it is
+  const asIs = () => {
+    if (document.body.contains(job.img)) job.img.src = job.src;
+    done();
+  };
+  active.push(job);
+  const x = job.xhr = new XMLHttpRequest();
+  x.open("GET", job.src);
+  x.responseType = "blob";
+  x.timeout = 30000;
+  x.onload = () => {
+    // a file:// page (the installed app) gets 0 from some hosts that answered
+    if (!x.response || !x.response.size || x.status >= 400) return asIs();
+    unpacking = unpacking.then(() => shrink(job, x.response)).then(done, asIs);
+  };
+  x.onerror = x.ontimeout = asIs;
+  x.send();
 }
 
-function each(card, f) {
-  const img = card.querySelector(".lazy");
-  if (img) f(img);
-}
-
-/** Lay a sleeping row out again: before focus goes to it, or it comes near the screen. */
-export function wake(row) {
-  if (!row.valoAsleep) return;
-  row.valoAsleep = false;
-  row.style.height = "";
-  row.firstElementChild.style.display = "";
-}
-
-/** Let go of every card's picture in `root`: a video needs the memory. */
-export function releaseArtwork(root) {
-  root.querySelectorAll(".lazy").forEach(unload);
+async function shrink(job, blob) {
+  // each takes the page some frames, which a move shouldn't have to wait for
+  for (let rest; (rest = movedAt + SETTLE_MS - Date.now()) > 0;) await new Promise(r => setTimeout(r, rest));
+  if (!document.body.contains(job.img)) return;
+  const full = await createImageBitmap(blob);
+  const scale = Math.min(1, job.w / full.width);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(full.width * scale));
+  canvas.height = Math.max(1, Math.round(full.height * scale));
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingQuality = "medium";
+  ctx.drawImage(full, 0, 0, canvas.width, canvas.height);
+  full.close();
+  const url = canvas.toDataURL(job.type, 0.85);
+  // its memory goes now, not whenever the browser gets to it
+  canvas.width = canvas.height = 0;
+  small.set(job.key, url);
+  if (small.size > KEPT) small.delete(small.keys().next().value);
+  job.img.src = url;
 }
