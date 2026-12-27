@@ -221,7 +221,7 @@ private fun clock(ms: Long): String {
 private fun CastRemote(model: AppModel, cast: Caster, item: Item, screen: Screen.Player, fromStart: Boolean, started: () -> Unit) {
     val key = screen.episodeId ?: item.id
     LaunchedEffect(key) {
-        if (cast.now?.key != key) cast.play(item, screen.episodeId, fromStart)
+        if (fromStart || cast.now?.key != key) cast.play(item, screen.episodeId, fromStart)
         started()
     }
     var panel by remember(key) { mutableStateOf(false) }
