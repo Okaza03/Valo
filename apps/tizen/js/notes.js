@@ -2,7 +2,7 @@
 
 /** Newest last. Leave small fixes out, and admin features too. */
 const NOTES = [
-  ["0.16.0", [
+  ["0.15.1", [
     ["Movies and TV Shows", "Pages with every title, to filter by genre and by what you've watched, and to sort."],
     ["Search", "Finds titles on the server, and ones it doesn't have when your server's admin has added addons."],
     ["Streaming and requests", "With addons, Home has rows like Popular and Netflix, and the Streaming page shows what's on each service. Titles that aren't on the server can be requested."],

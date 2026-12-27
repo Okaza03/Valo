@@ -57,7 +57,7 @@ export class Model {
   start() {
     const version = window.VALO_VERSION;
     if (version) {
-      // versions before 0.16.0 didn't keep it: with a server set up, that's an update
+      // versions before 0.15.1 didn't keep it: with a server set up, that's an update
       const seen = prefs.seenVersion || (prefs.server == null ? version : "0.15.0");
       if (newer(version, seen)) this.whatsNew = notesSince(seen, version);
       if (!this.whatsNew.length) prefs.seenVersion = version;
