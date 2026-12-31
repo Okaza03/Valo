@@ -1,5 +1,13 @@
 # valo
 
+## 0.15.2
+
+### Patch Changes
+
+- ddb48c1: Android TV and phone: less memory, and fixes for crashes. High-bitrate films could buffer more than a TV lets the app use; the buffer now fits the TV. The home page no longer crashes when two addons have a catalog with the same name or a catalog lists a title twice, nor do pages with a cast member or episode listed twice.
+- ddb48c1: Linux, Windows and Mac: far less memory. The whole film no longer piles up in memory while it plays, closing a video gives its memory back, and only the artwork on the screen is loaded instead of the whole library's.
+- e9ad3a0: On Android phones, Watch Again and Start over now restart the movie even when the Chromecast is still on it. Reopening the cast remote keeps your place.
+
 ## 0.15.1
 
 ### Patch Changes
