@@ -6,7 +6,56 @@ on:
 permissions:
   contents: write
 jobs:
+  # Checks the release's version, and works out which apps changed since their
+  # last build: only those are built, `publish` takes the others' files from
+  # the previous release. A run without a tag (a test) builds everything.
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      desktop: ${{ steps.plan.outputs.desktop }}
+      androidtv: ${{ steps.plan.outputs.androidtv }}
+      phone: ${{ steps.plan.outputs.phone }}
+      keep: ${{ steps.plan.outputs.keep }}
+      previous: ${{ steps.plan.outputs.previous }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the earlier releases' tags
+
+      - name: Tag matches workspace version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          V=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME != Cargo.toml v$V"; exit 1; }
+          # notes.md is the release description: rewrite it for every release
+          head -n1 notes.md | grep -qF "v$V" \
+            || { echo "notes.md's first line must name v$V; write this release's notes"; exit 1; }
+          grep -qF "<release version=\"$V\"" packaging/flatpak/io.github.okaza03.Valo.metainfo.xml \
+            || { echo "add <release version=\"$V\"> to the Flatpak metainfo"; exit 1; }
+          # the release page lists this version's changesets (see "Release description")
+          grep -qxF "## $V" CHANGELOG.md \
+            || { echo "CHANGELOG.md has no '## $V': run npx @changesets/cli@2 version in the release PR"; exit 1; }
+
+      - name: Which apps to build
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
+            printf '%s=build\n' desktop androidtv phone >> "$GITHUB_OUTPUT"
+            exit
+          fi
+          # the release before this one, also when this one is run again
+          PREVIOUS=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --exclude-drafts --exclude-pre-releases \
+            --json tagName -q '.[].tagName' | { cat; echo "$GITHUB_REF_NAME"; } | sort -uV \
+            | awk -v t="$GITHUB_REF_NAME" '$0==t{print p; exit} {p=$0}')
+          echo "previous=$PREVIOUS" >> "$GITHUB_OUTPUT"
+          gh release view "$PREVIOUS" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' > assets.txt
+          .github/release-plan.sh assets.txt | tee -a "$GITHUB_OUTPUT"
+
   windows:
+    needs: plan
+    if: needs.plan.outputs.desktop
     strategy:
       matrix:
         include:
@@ -39,6 +88,8 @@ jobs:
   # Experimental (the app says so on start): a failure here doesn't hold up
   # the release, which then just has no .dmg. Same steps as macos.yml.
   macos:
+    needs: plan
+    if: needs.plan.outputs.desktop
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -92,6 +143,8 @@ jobs:
           path: target/dist/*.dmg
 
   android:
+    needs: plan
+    if: needs.plan.outputs.androidtv || needs.plan.outputs.phone
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -105,6 +158,8 @@ jobs:
       - name: APK
         env:
           JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
+          TV: ${{ needs.plan.outputs.androidtv }}
+          PHONE: ${{ needs.plan.outputs.phone }}
           KEYSTORE_BASE64: ${{ secrets.VALO_KEYSTORE_BASE64 }}
           VALO_KEYSTORE_PASSWORD: ${{ secrets.VALO_KEYSTORE_PASSWORD }}
         run: |
@@ -116,11 +171,11 @@ jobs:
             echo "::warning::VALO_KEYSTORE_BASE64 isn't set; the APK is signed with a throwaway debug key"
           fi
           cd apps/androidtv
-          ./gradlew --no-daemon assembleTvRelease assemblePhoneRelease
+          ./gradlew --no-daemon ${TV:+assembleTvRelease} ${PHONE:+assemblePhoneRelease}
           mkdir -p ../../target/dist
-          cp app/build/outputs/apk/tv/release/app-tv-release.apk \
+          [ -z "$TV" ] || cp app/build/outputs/apk/tv/release/app-tv-release.apk \
             "../../target/dist/valo-${GITHUB_REF_NAME}-androidtv.apk"
-          cp app/build/outputs/apk/phone/release/app-phone-release.apk \
+          [ -z "$PHONE" ] || cp app/build/outputs/apk/phone/release/app-phone-release.apk \
             "../../target/dist/valo-${GITHUB_REF_NAME}-android.apk"
 
       - uses: actions/upload-artifact@v7
@@ -129,8 +184,10 @@ jobs:
           path: target/dist/*.apk
 
   # The Samsung TV app as a package TizenBrew Installer finds on the release
-  # (the first .wgt there). See packaging/tizen/README.md.
+  # (the first .wgt there). See packaging/tizen/README.md. Always built: it
+  # takes seconds, and the app on the TV follows the tag anyway.
   tizen:
+    needs: plan
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -147,7 +204,8 @@ jobs:
           path: target/dist/*.wgt
 
   linux:
-    needs: [windows, android, macos, tizen] # so SHA256SUMS.txt covers their files too
+    needs: plan
+    if: needs.plan.outputs.desktop
     runs-on: ubuntu-24.04
     container: ubuntu:22.04          # glibc 2.35 -> runs on Debian 12, Mint 21+
     env:
@@ -188,20 +246,6 @@ jobs:
             --prefix=/opt/dav1d --libdir=lib -Denable_tools=false -Denable_tests=false
           ninja -C build install
           echo "PKG_CONFIG_PATH=/opt/dav1d/lib/pkgconfig" >> "$GITHUB_ENV"
-
-      - name: Tag matches workspace version
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          V=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME != Cargo.toml v$V"; exit 1; }
-          # notes.md is the release description: rewrite it for every release
-          head -n1 notes.md | grep -qF "v$V" \
-            || { echo "notes.md's first line must name v$V; write this release's notes"; exit 1; }
-          grep -qF "<release version=\"$V\"" packaging/flatpak/io.github.okaza03.Valo.metainfo.xml \
-            || { echo "add <release version=\"$V\"> to the Flatpak metainfo"; exit 1; }
-          # the release page lists this version's changesets (see "Release description")
-          grep -qxF "## $V" CHANGELOG.md \
-            || { echo "CHANGELOG.md has no '## $V': run npx @changesets/cli@2 version in the release PR"; exit 1; }
 
       - run: cargo install cargo-deb --locked
       - run: cargo xtask dist
@@ -245,14 +289,64 @@ jobs:
           ARCH=x86_64 ./appimagetool-x86_64.AppImage AppDir \
             "target/dist/$APP-${GITHUB_REF_NAME}-x86_64.AppImage"
 
+      # the Flatpak job packages this exact binary
+      - uses: actions/upload-artifact@v7
+        with:
+          name: valo-bin
+          path: target/release/${{ env.APP }}
+
+      - run: mv target/debian/*.deb target/dist/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-x86_64
+          path: |
+            target/dist/*.tar.gz
+            target/dist/*.AppImage
+            target/dist/*.deb
+
+  # The release: the apps that were built, and the others' files from the
+  # previous release. Not without an app that should have been built, except
+  # the experimental Mac one.
+  publish:
+    needs: [plan, windows, macos, android, tizen, linux]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.tizen.result == 'success' &&
+      (needs.windows.result == 'success' || needs.windows.result == 'skipped') &&
+      (needs.android.result == 'success' || needs.android.result == 'skipped') &&
+      (needs.linux.result == 'success' || needs.linux.result == 'skipped')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write # start the website's workflow
+    env:
+      GH_TOKEN: ${{ github.token }}
+      KEEP: ${{ needs.plan.outputs.keep }}
+      PREVIOUS: ${{ needs.plan.outputs.previous }}
+    steps:
+      - uses: actions/checkout@v7
+
       - uses: actions/download-artifact@v8
         with:
-          pattern: "{windows-*,android,macos-*,tizen}"
+          pattern: "{windows-*,android,macos-*,tizen,linux-*}"
           merge-multiple: true
-          path: target/dist
+          path: files
 
-      - run: |
-          sha256sum target/dist/*.tar.gz target/dist/*.AppImage target/debian/*.deb target/dist/*.zip target/dist/*-setup.exe target/dist/*.apk target/dist/*.wgt             $(ls target/dist/*.dmg 2>/dev/null) > SHA256SUMS.txt
+      - name: Files of the apps that didn't change
+        if: needs.plan.outputs.keep
+        run: |
+          for f in $KEEP; do
+            gh release download "$PREVIOUS" --repo "$GITHUB_REPOSITORY" --dir files --pattern "$f"
+          done
+          gh release download "$PREVIOUS" --repo "$GITHUB_REPOSITORY" --dir previous --pattern 'SHA256SUMS*.txt'
+          # "<hash>  target/dist/<file>" -> "<hash>  <file>"
+          sed -E 's|^([0-9a-f]+) [ *](.*/)?|\1  |' previous/*.txt > previous.txt
+          cd files
+          for f in $KEEP; do
+            [ "$f" = SHA256SUMS-flatpak.txt ] || grep -F "  $f" ../previous.txt
+          done | sha256sum -c
+
+      - run: (cd files && sha256sum valo*) | tee SHA256SUMS.txt
 
       # notes.md, with this version's changesets (its CHANGELOG.md entry, which
       # `npx @changesets/cli version` wrote) under "Changesets", before Downloads
@@ -267,6 +361,14 @@ jobs:
           else
             cp notes.md release-body.md
           fi
+          # the kept files have their old names in the table too
+          for f in $KEEP; do
+            old=$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' <<< "$f" | head -n1) || continue
+            sed -i "s|\`${f//$old/$V}\`|\`$f\`|" release-body.md
+          done
+          if [ -n "$KEEP" ]; then
+            printf '\n%s\n' "Files with an older version number haven't changed since that version." >> release-body.md
+          fi
           cat release-body.md
 
       - uses: softprops/action-gh-release@v3
@@ -274,32 +376,23 @@ jobs:
         with:
           body_path: release-body.md
           files: |
-            target/dist/*.tar.gz
-            target/dist/*.AppImage
-            target/debian/*.deb
-            target/dist/*.zip
-            target/dist/*-setup.exe
-            target/dist/*.apk
-            target/dist/*.wgt
-            target/dist/*.dmg
+            files/*
             SHA256SUMS.txt
 
-      # the Flatpak job packages this exact binary
-      - uses: actions/upload-artifact@v7
-        with:
-          name: valo-bin
-          path: target/release/${{ env.APP }}
+      # a new desktop app comes with a new Flatpak repository and website (see
+      # `flatpak`); without one only the website's links change
+      - name: Point the website at this release
+        if: startsWith(github.ref, 'refs/tags/v') && !needs.plan.outputs.desktop
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY"
 
-      - uses: actions/upload-artifact@v7
-        if: github.event_name == 'workflow_dispatch'
-        with:
-          name: linux-x86_64
-          path: |
-            target/dist/*
-            target/debian/*.deb
+  # The Flatpak and the website, only with a new desktop app. The conditions
+  # spell out what must have worked: by default a job is skipped when any job
+  # before it was, like `android` when only the desktop app changed.
 
   # the website (packaging/site, one page built with Vite); publish-repo.sh puts it on Pages
   site:
+    needs: plan
+    if: needs.plan.outputs.desktop
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -317,7 +410,10 @@ jobs:
           path: packaging/site/dist
 
   flatpak:
-    needs: [linux, site]
+    needs: [linux, site, publish]
+    if: >-
+      !cancelled() && needs.linux.result == 'success' &&
+      needs.site.result == 'success' && needs.publish.result == 'success'
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
@@ -394,7 +490,7 @@ jobs:
   # https://okaza03.github.io/Valo/: `flatpak install`/`flatpak update` read it
   pages:
     needs: flatpak
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: "!cancelled() && needs.flatpak.result == 'success' && startsWith(github.ref, 'refs/tags/v')"
     runs-on: ubuntu-24.04
     # shared with pages.yml, so a site-only deploy never lands mid-release
     concurrency:
@@ -414,7 +510,7 @@ jobs:
   # on the release, and by then `flatpak update` finds the same version.
   flatpak-release:
     needs: pages
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: "!cancelled() && needs.pages.result == 'success' && startsWith(github.ref, 'refs/tags/v')"
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v8
@@ -430,8 +526,10 @@ jobs:
   # Everything is out: the release branch (release-X.Y.Z) has done its job.
   # It goes only after a full release, so a failed one can be fixed and run again.
   delete-branch:
-    needs: flatpak-release
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [plan, publish, flatpak-release]
+    if: >-
+      !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.publish.result == 'success' &&
+      (needs.flatpak-release.result == 'success' || !needs.plan.outputs.desktop)
     runs-on: ubuntu-24.04
     steps:
       - name: Delete the release branch

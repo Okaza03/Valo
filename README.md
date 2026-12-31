@@ -78,6 +78,8 @@ Windows builds are made with `cargo xtask dist [arch]` (zip) and `cargo xtask in
 3. Add `<release version="X.Y.Z" …/>` to `packaging/flatpak/io.github.okaza03.Valo.metainfo.xml`.
 4. Open a pull request with these changes from a branch named `release-X.Y.Z`. Merging it tags the merge as `vX.Y.Z` and starts the release (`.github/workflows/tag-release.yml`). The branch name has to match the version in `Cargo.toml`.
 
+Only the apps that changed are built (`.github/release-plan.sh` compares their files with their last build). The others keep that build and its older version number in the new release, and their users aren't offered an update. A change to code that apps share, or to `release.yml`, builds all that use it.
+
 The release workflow refuses to publish if any of these are out of sync with the tag. It also publishes the Flatpak repository to GitHub Pages; the one-time setup for that is in [packaging/flatpak/README.md](packaging/flatpak/README.md).
 
 ## Supported servers

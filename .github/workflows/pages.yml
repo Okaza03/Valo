@@ -1,5 +1,6 @@
 # Deploys the website alone, without a release: on a push to main that
-# changes packaging/site, or by hand (gh workflow run pages.yml).
+# changes packaging/site, by hand (gh workflow run pages.yml), or from a
+# release that has no new desktop app (release.yml).
 #
 # GitHub Pages also serves the Flatpak repository, and a deploy replaces the
 # whole site. So this rebuilds that repository from the latest release's
@@ -36,7 +37,8 @@ jobs:
         working-directory: packaging/site
         run: npm ci && npm run build
 
-      # the bundle arrives a few minutes after the rest of a release; until
+      # its name has an older version when the desktop app didn't change since;
+      # a new one arrives a few minutes after the rest of a release; until
       # then this fails rather than publish a site without the repository
       - name: Latest release's Flatpak bundle
         id: release
@@ -45,7 +47,7 @@ jobs:
         run: |
           TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir bundle --pattern "valo-$TAG-x86_64.flatpak" \
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir bundle --pattern "valo-*-x86_64.flatpak" \
             || { echo "::error::$TAG has no Flatpak bundle yet; run this again once the release is done"; exit 1; }
 
       - uses: actions/upload-artifact@v7
