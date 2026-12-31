@@ -26,6 +26,16 @@ class Prefs(context: Context) {
         get() = p.getString("subtitle_language", null)
         set(v) = p.edit().putString("subtitle_language", v).apply()
 
+    /** See [io.github.okaza03.valo.ui.potato]. */
+    var potato: Boolean
+        get() = p.getBoolean("potato", false)
+        set(v) = p.edit().putBoolean("potato", v).apply()
+
+    /** When the app last looked at why it had closed (the TV app's Crash.kt). */
+    var crashSeen: Long
+        get() = p.getLong("crash_seen", 0)
+        set(v) = p.edit().putLong("crash_seen", v).apply()
+
     /** The last version whose "What's new" was shown. */
     var seenVersion: String?
         get() = p.getString("seen_version", null)

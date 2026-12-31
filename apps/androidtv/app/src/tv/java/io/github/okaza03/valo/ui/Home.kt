@@ -7,6 +7,7 @@ package io.github.okaza03.valo.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,11 +43,13 @@ import io.github.okaza03.valo.Item
 import io.github.okaza03.valo.Kind
 import io.github.okaza03.valo.Library
 import io.github.okaza03.valo.Screen
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
 fun HomeScreen(model: AppModel, lib: Library) {
-    val rows = homeRows(model, lib)
+    // worked out again when something in it changes, not on every press of the remote
+    val rows by remember(lib) { derivedStateOf { homeRows(model, lib) } }
     var focused by remember { mutableStateOf(rows.firstOrNull()?.cards?.firstOrNull()?.item) }
     val target = model.homeFocus?.takeIf { k -> rows.any { r -> r.cards.any { it.key == k } } }
         ?: rows.firstOrNull()?.cards?.firstOrNull()?.key
@@ -69,9 +73,9 @@ fun HomeScreen(model: AppModel, lib: Library) {
     }
 
     Box(Modifier.fillMaxSize().background(BG)) {
-        if (model.query.isBlank()) Backdrop(focused?.backdrop ?: focused?.poster)
+        if (model.query.isBlank()) FocusedBackdrop { focused }
         LibraryPage(model, lib, Screen.Home) { Column(Modifier.fillMaxSize()) {
-            Hero(focused)
+            Hero { focused }
             if (rows.isEmpty()) {
                 Text(
                     "No movies or series were found on this server.",
@@ -96,7 +100,7 @@ fun HomeScreen(model: AppModel, lib: Library) {
                                     model.hide(card.item.id)
                                     // its card is gone: on to the first one once the row redraws
                                     scope.launch {
-                                        kotlinx.coroutines.delay(50)
+                                        delay(50)
                                         requester.focusSoon()
                                     }
                                 },
@@ -112,9 +116,25 @@ fun HomeScreen(model: AppModel, lib: Library) {
     }
 }
 
+// `focused` is read in these two alone, so moving between cards doesn't redraw every row
+
+/** The focused title's artwork, once the remote rests on it: running along a row would load one per card. */
+@Composable
+private fun BoxScope.FocusedBackdrop(focused: () -> Item?) {
+    val item = focused()
+    val url = item?.backdrop ?: item?.poster
+    var shown by remember { mutableStateOf(url) }
+    LaunchedEffect(url) {
+        delay(200)
+        shown = url
+    }
+    Backdrop(shown)
+}
+
 /** The focused title, large. */
 @Composable
-private fun Hero(item: Item?) {
+private fun Hero(focused: () -> Item?) {
+    val item = focused()
     Column(Modifier.fillMaxWidth().height(190.dp).padding(start = EDGE, top = 8.dp)) {
         if (item == null) return@Column
         if (item.logo != null) {

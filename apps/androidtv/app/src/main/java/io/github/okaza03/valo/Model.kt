@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import io.github.okaza03.valo.ui.movingArt
+import io.github.okaza03.valo.ui.potato
 
 sealed interface Screen {
     data class Loading(val message: String) : Screen
@@ -186,6 +187,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
     init {
+        potato = prefs.potato
         // a fresh install has no server yet and nothing to tell; versions before
         // 0.8.2 didn't keep seenVersion, so an existing setup counts as updated
         val seen = prefs.seenVersion ?: if (prefs.server == null) Updates.VERSION else "0.8.1"
@@ -662,6 +664,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             runCatching { withContext(Dispatchers.IO) { Updates.install(app, apk) } }
                 .onFailure { toast("Couldn't install the update: ${it.message}") }
         }
+    }
+
+    fun togglePotato() {
+        potato = !potato
+        prefs.potato = potato
     }
 
     fun closeWhatsNew() {

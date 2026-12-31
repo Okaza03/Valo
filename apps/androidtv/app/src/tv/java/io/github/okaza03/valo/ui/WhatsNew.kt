@@ -7,6 +7,7 @@ package io.github.okaza03.valo.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -47,6 +48,30 @@ fun WhatsNew(notes: List<Note>, onClose: () -> Unit) {
                 Text(n.text, fontSize = 15.sp, color = MUTED)
                 Spacer(Modifier.height(8.dp))
             }
+        }
+    }
+}
+
+/** After a crash: what happened, and potato mode for TVs that struggle. */
+@Composable
+fun Crashed(model: AppModel, why: String, onClose: () -> Unit) {
+    val ok = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { ok.requestFocus() } }
+    Modal(720.dp, onClose, footer = {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!potato) TvButton("Use potato mode", { model.togglePotato(); onClose() }, Modifier.focusRequester(ok), primary = true)
+            TvButton("Close", onClose, if (potato) Modifier.focusRequester(ok) else Modifier)
+        }
+    }) {
+        Column(Modifier.padding(horizontal = 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Valo closed by itself last time", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = TEXT)
+            Text(
+                if (potato) "Potato mode is already on. A photo of this helps us fix it: github.com/Okaza03/Valo/issues"
+                else "Potato mode makes Valo plainer and lighter, for TVs that struggle. You can turn it off in the menu at the top right. " +
+                    "If it keeps closing, a photo of this helps us fix it: github.com/Okaza03/Valo/issues",
+                fontSize = 15.sp, color = MUTED,
+            )
+            Text(why, fontSize = 12.sp, fontFamily = Mono, color = TEXT)
         }
     }
 }

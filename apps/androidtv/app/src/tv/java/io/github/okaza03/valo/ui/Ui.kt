@@ -134,7 +134,7 @@ suspend fun FocusRequester.focusSoon() {
 /** Big artwork behind a screen, fading into the background on the left and bottom. */
 @Composable
 fun BoxScope.Backdrop(url: String?) {
-    if (url == null) return
+    if (url == null || potato) return
     Box(Modifier.align(Alignment.TopEnd).fillMaxWidth(0.72f).fillMaxHeight(0.75f)) {
         AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         if (url in movingArt) MovingTape()
@@ -169,7 +169,7 @@ fun ArtCard(
             onClick = onClick,
             onLongClick = onLongClick,
             shape = CardDefaults.shape(shape),
-            scale = CardDefaults.scale(focusedScale = 1.05f),
+            scale = CardDefaults.scale(focusedScale = grown(1.05f)),
             border = CardDefaults.border(focusedBorder = Border(BorderStroke(2.dp, TEXT), shape = shape)),
             colors = CardDefaults.colors(containerColor = SURFACE),
             modifier = Modifier
@@ -238,15 +238,18 @@ private fun BoxScope.Placeholder(title: String) {
     )
 }
 
+/** How much a focused button or card grows; not at all in potato mode. */
+fun grown(scale: Float) = if (potato) 1f else scale
+
 /*
  * How focus shows on every button: it turns white with dark text, grows a
  * little and glows, so it stands out from a selected (white) one. No outlines.
  */
 @Composable
-fun focusScale() = ButtonDefaults.scale(focusedScale = 1.08f)
+fun focusScale() = ButtonDefaults.scale(focusedScale = grown(1.08f))
 
 @Composable
-fun focusGlow() = ButtonDefaults.glow(focusedGlow = Glow(Color.White.copy(alpha = 0.55f), 10.dp))
+fun focusGlow() = if (potato) ButtonDefaults.glow() else ButtonDefaults.glow(focusedGlow = Glow(Color.White.copy(alpha = 0.55f), 10.dp))
 
 /**
  * The desktop app's buttons: white with dark text (primary) or dark with a
@@ -620,7 +623,7 @@ fun PersonCard(name: String, photo: String?, role: String?, onClick: () -> Unit)
         Card(
             onClick = onClick,
             shape = CardDefaults.shape(CircleShape),
-            scale = CardDefaults.scale(focusedScale = 1.08f),
+            scale = CardDefaults.scale(focusedScale = grown(1.08f)),
             border = CardDefaults.border(focusedBorder = Border(BorderStroke(2.dp, TEXT), shape = CircleShape)),
             colors = CardDefaults.colors(containerColor = SURFACE),
             modifier = Modifier.size(96.dp).onFocusChanged { focused = it.isFocused },

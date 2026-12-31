@@ -2,6 +2,9 @@
 // server artwork, and how numbers and dates are written.
 package io.github.okaza03.valo.ui
 
+import android.app.ActivityManager
+import android.content.Context
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -17,12 +20,14 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import kotlin.math.sqrt
 import androidx.compose.ui.Alignment
@@ -35,6 +40,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.bitmapConfig
+import coil3.request.crossfade
 import io.github.okaza03.valo.Item
 import io.github.okaza03.valo.Kind
 import io.github.okaza03.valo.R
@@ -99,7 +107,29 @@ const val MOVING_LABEL = "Unavailable — being moved"
 /** The artwork of the titles being moved, from the latest library: it gets the MOVING band. */
 var movingArt by mutableStateOf(emptySet<String>())
 
-/** The part of the app's memory artwork off the screen may keep (Coil's own is a quarter); the rest comes back from disk. */
+/**
+ * Potato mode, for TVs that struggle: no big artwork behind the pages, no
+ * glow, growing or fading, and artwork in fewer colors, which takes half the
+ * memory. In the TV app's profile menu; the player buffers less too.
+ */
+var potato by mutableStateOf(false)
+
+/** What Coil loads for `url`. */
+@Composable
+private fun artwork(url: String): ImageRequest {
+    val context = LocalContext.current
+    return remember(url, potato) {
+        ImageRequest.Builder(context).data(url)
+            .apply { if (potato) crossfade(false).bitmapConfig(Bitmap.Config.RGB_565) }
+            .build()
+    }
+}
+
+/** The memory Android means an app to have, in bytes: less than it may take with largeHeap. */
+fun memoryBytes(context: Context): Long =
+    context.getSystemService(ActivityManager::class.java).memoryClass.toLong() shl 20
+
+/** The part of [memoryBytes] artwork off the screen may keep (Coil's own is a quarter); the rest comes back from disk. */
 const val ART_MEMORY = 0.12
 
 /**
@@ -110,7 +140,7 @@ const val ART_MEMORY = 0.12
 fun Art(url: String?, modifier: Modifier = Modifier, scale: ContentScale = ContentScale.Crop) {
     Box(modifier.background(SURFACE)) {
         if (url != null) {
-            AsyncImage(model = url, contentDescription = null, contentScale = scale, modifier = Modifier.fillMaxSize())
+            AsyncImage(model = artwork(url), contentDescription = null, contentScale = scale, modifier = Modifier.fillMaxSize())
             if (url in movingArt) MovingTape()
         }
     }

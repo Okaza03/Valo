@@ -72,12 +72,12 @@ sealed interface SubPick {
 const val ADDON_SUBS = 12
 
 /**
- * How much of the video to buffer, given the memory Android lets the app have
- * (`max`). ExoPlayer's own answer is up to 144 MB whatever the device: more
+ * How much of the video to buffer, given the memory Android means the app to
+ * have (`max`). ExoPlayer's own answer is up to 144 MB whatever the device: more
  * than many TVs allow the whole app, so high-bitrate films ran it out of
  * memory and it crashed.
  */
-fun bufferBytes(max: Long): Int = (max / 4).coerceIn(16L shl 20, 64L shl 20).toInt()
+fun bufferBytes(max: Long, potato: Boolean = false): Int = (max / 4).coerceIn(16L shl 20, (if (potato) 32L else 64L) shl 20).toInt()
 
 /** "On time", "0.3 s later", "1.5 s earlier" */
 fun delayText(ms: Long) = when {
@@ -151,7 +151,7 @@ fun VideoPlayer(
             .setDefaultRequestProperties(if (auth != null) mapOf("Authorization" to auth) else emptyMap())
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(http))
-            .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(bufferBytes(Runtime.getRuntime().maxMemory())).build())
+            .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(bufferBytes(memoryBytes(context), potato)).build())
             // try the next decoder when the preferred one fails on this device
             .setRenderersFactory(DefaultRenderersFactory(context).setEnableDecoderFallback(true))
             .setAudioAttributes(
