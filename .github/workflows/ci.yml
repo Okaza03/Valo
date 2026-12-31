@@ -102,3 +102,26 @@ jobs:
           '
       - name: The installable package builds
         run: node packaging/tizen/build.mjs --unsigned
+
+  # v0.15.1 only changed the Samsung TV app: every other app is kept.
+  # v0.15.2 changed all of them.
+  release-plan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: A release builds only what changed
+        run: |
+          git fetch -q --depth=1 origin tag v0.15.0 tag v0.15.1 tag v0.15.2
+          cp .github/release-plan.sh "$RUNNER_TEMP/plan.sh"
+          plan() { # RELEASE PREVIOUS
+            git checkout -q "$1"
+            printf '%s\n' SHA256SUMS-flatpak.txt "valo_$2-1_amd64.deb" "valo-v$2-x86_64.flatpak" "valo-v$2-x86_64.AppImage" \
+              valo-"$2"-{linux-x86_64.tar.gz,windows-x86_64.zip,windows-aarch64.zip} \
+              valo-v"$2"-{x86_64,aarch64}-setup.exe valo-v"$2"-macos-{x86_64,aarch64}-experimental.dmg \
+              valo-v"$2"-{android,androidtv}.apk > "$RUNNER_TEMP/assets.txt"
+            "$RUNNER_TEMP/plan.sh" "$RUNNER_TEMP/assets.txt" | tee "$RUNNER_TEMP/plan.txt"
+          }
+          plan v0.15.1 0.15.0
+          [ "$(grep -c '=build$' "$RUNNER_TEMP/plan.txt")" = 0 ]
+          plan v0.15.2 0.15.1
+          [ "$(grep -c '=build$' "$RUNNER_TEMP/plan.txt")" = 3 ]

@@ -153,7 +153,21 @@ fn sums_name(flatpak: bool) -> &'static str {
     }
 }
 
-/// The latest release if it's newer than this build, None if we're current.
+/// The version of the desktop app in a release. A release that only changes
+/// other apps has the last desktop builds again, under the names they had.
+fn app_version(r: &GhRelease) -> String {
+    r.assets
+        .iter()
+        .find_map(|a| {
+            a.name
+                .strip_prefix("valo-v")?
+                .strip_suffix("-x86_64.AppImage")
+        })
+        .unwrap_or(r.tag_name.trim_start_matches(['v', 'V']))
+        .to_owned()
+}
+
+/// The latest release if its desktop app is newer than this build, None if we're current.
 fn latest(flatpak: bool) -> Result<Option<Release>> {
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
     let r: GhRelease = match agent(Some(Duration::from_secs(10)))
@@ -166,7 +180,7 @@ fn latest(flatpak: bool) -> Result<Option<Release>> {
         Err(crate::net::Error::Status(code, _)) => return Err(anyhow!("GitHub answered {code}")),
         Err(e) => return Err(anyhow!("can't reach GitHub ({e})")),
     };
-    let version = r.tag_name.trim_start_matches(['v', 'V']).to_owned();
+    let version = app_version(&r);
     let suffix = package_suffix(flatpak);
     let asset = |f: &dyn Fn(&str) -> bool| {
         r.assets
@@ -199,17 +213,17 @@ fn latest(flatpak: bool) -> Result<Option<Release>> {
     }))
 }
 
-/// The notes of `latest` and of every release in `all` after `current` and
-/// before it, newest first.
+/// The notes of every release after `current`, up to the one the desktop app
+/// in `latest` is from, newest first.
 fn since(latest: &GhRelease, all: &[GhRelease], current: &str) -> Vec<Changes> {
     let version = |r: &GhRelease| r.tag_name.trim_start_matches(['v', 'V']).to_owned();
-    let top = version(latest);
+    let top = app_version(latest);
     let mut v: Vec<&GhRelease> = all
         .iter()
+        .chain([latest])
         .filter(|r| !r.draft && !r.prerelease)
-        .filter(|r| newer(&version(r), current) && newer(&top, &version(r)))
+        .filter(|r| newer(&version(r), current) && !newer(&version(r), &top))
         .collect();
-    v.push(latest);
     v.sort_by(|a, b| {
         let (a, b) = (version(a), version(b));
         if newer(&a, &b) {
@@ -818,6 +832,22 @@ mod tests {
             (only.len(), only[0].summary.as_str()),
             (1, "Summary v0.8.7.")
         );
+
+        // a release with only new TV apps still has the 0.8.6 desktop app
+        let mut tv = rel("v0.8.7", false);
+        tv.assets = ["valo-v0.8.7-androidtv.apk", "valo-v0.8.6-x86_64.AppImage"]
+            .map(|name| GhAsset {
+                name: name.into(),
+                browser_download_url: String::new(),
+            })
+            .into();
+        assert_eq!(app_version(&tv), "0.8.6");
+        assert_eq!(app_version(&all[0]), "0.8.7");
+        let got: Vec<_> = since(&tv, &all, "0.8.3")
+            .into_iter()
+            .map(|c| c.version)
+            .collect();
+        assert_eq!(got, ["0.8.6", "0.8.4"]);
     }
 
     #[test]

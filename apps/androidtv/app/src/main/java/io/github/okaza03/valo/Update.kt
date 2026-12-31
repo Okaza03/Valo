@@ -50,6 +50,12 @@ object Updates {
         return false
     }
 
+    /**
+     * "valo-v0.5.0-androidtv.apk" -> "0.5.0". Not always the release's version:
+     * one that only changes other apps has our last APK again, under its old name.
+     */
+    fun apkVersion(name: String): String? = Regex("^valo-v([0-9.]+)-").find(name)?.groupValues?.get(1)
+
     /** The latest release if it's newer than this build and has our APK; null if we're current. */
     fun latest(): Release? {
         val req = Request.Builder().url(BuildConfig.RELEASES_URL)
@@ -65,8 +71,8 @@ object Updates {
         } catch (e: IOException) {
             throw IOException(e.message?.takeIf { "GitHub" in it || "releases" in it } ?: "can't reach GitHub", e)
         }
-        val version = r.tag.trimStart('v', 'V')
         val apk = r.assets.find { it.name.endsWith(BuildConfig.APK_SUFFIX) } ?: return null
+        val version = apkVersion(apk.name) ?: r.tag.trimStart('v', 'V')
         val sums = r.assets.find { it.name == "SHA256SUMS.txt" }?.url
         return if (newer(version, VERSION)) Release(version, apk.url, apk.name, sums) else null
     }
