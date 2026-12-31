@@ -84,8 +84,8 @@ fun HomeScreen(model: AppModel, lib: Library) {
                 verticalArrangement = Arrangement.spacedBy(24.dp),
                 modifier = Modifier.fillMaxWidth().weight(1f),
             ) {
-                items(rows, key = { it.title }) { row ->
-                    val state = model.homeRows.getOrPut(row.title) { LazyListState() }
+                items(rows, key = { it.key }) { row ->
+                    val state = model.homeRows.getOrPut(row.key) { LazyListState() }
                     CardRow(row, state, target, requester, onFocus = { card ->
                         focused = card.item
                         model.homeFocus = card.key

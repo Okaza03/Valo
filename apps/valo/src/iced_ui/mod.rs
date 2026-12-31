@@ -234,6 +234,8 @@ pub enum Message {
     Login(login::Msg),
     Profiles(profiles::Msg),
     Library(library::Msg),
+    /// Art started loading: keep polling for it (see `subscription`).
+    Art,
     Dialog(dialogs::Msg),
     /// The desktop's light or dark setting, at start and when it changes.
     SystemTheme(iced::theme::Mode),
@@ -416,8 +418,9 @@ impl App {
         } else {
             Subscription::none()
         };
+        let art = self.images.started().map(|()| Message::Art);
         Subscription::batch([
-            keys, escape, mouse_nav, window, ticks, system, extra, max_check, trace,
+            keys, escape, mouse_nav, window, ticks, system, extra, max_check, trace, art,
         ])
     }
 
@@ -516,7 +519,7 @@ impl App {
                 self.apply_look();
                 Task::none()
             }
-            Message::Swallow => Task::none(),
+            Message::Swallow | Message::Art => Task::none(),
             Message::Tick => {
                 if self.updates.poll() {
                     // the new version is starting; it takes over from here

@@ -251,8 +251,8 @@ fun HomeScreen(model: AppModel, lib: Library) {
                     }
                 }
                 feature?.let { f -> item(key = "feature") { Feature(model, f.item) } }
-                items(rows, key = { it.title }) { row ->
-                    val state = model.homeRows.getOrPut(row.title) { LazyListState() }
+                items(rows, key = { it.key }) { row ->
+                    val state = model.homeRows.getOrPut(row.key) { LazyListState() }
                     Column {
                         RowTitle(row.title)
                         LazyRow(

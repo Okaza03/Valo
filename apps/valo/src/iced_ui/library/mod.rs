@@ -3,6 +3,7 @@
 //! profiles, admin and the arrivals popup. Ported from `crate::ui::browse`,
 //! in every app style (`layouts` and `styled` hold the other styles' pieces).
 mod admin;
+mod art;
 mod cards;
 mod details;
 mod discover;

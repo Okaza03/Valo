@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -139,7 +140,7 @@ fun DetailsScreen(model: AppModel, lib: Library, item: Item) {
                 val s = item.seasons.getOrNull(season)
                 if (s != null) {
                     item(key = "episodes") { RowTitle(s.label, s.episodes.size) }
-                    items(s.episodes, key = { it.id }) { ep -> EpisodeRow(model, item, ep) }
+                    itemsIndexed(s.episodes, key = { i, e -> "$i/${e.id}" }) { _, ep -> EpisodeRow(model, item, ep) }
                 }
             }
 
@@ -293,7 +294,7 @@ fun RemoteScreen(model: AppModel, lib: Library, item: Item) {
                     Column {
                         RowTitle("Top billed")
                         LazyRow(contentPadding = PaddingValues(horizontal = PAD), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(item.cast.take(15), key = { it.name }) { c ->
+                            items(item.cast.distinctBy { it.name }.take(15), key = { it.name }) { c ->
                                 PersonCard(c.name, c.photo, c.character?.takeIf { it.isNotBlank() }) { model.push(Screen.Person(c.name)) }
                             }
                         }
@@ -334,7 +335,7 @@ private fun LazyListScope.remoteEpisodes(item: Item, season: Int, onSeason: (Int
     }
     val s = item.seasons.getOrNull(season) ?: return
     item(key = "episodes") { RowTitle(s.label, s.episodes.size) }
-    items(s.episodes, key = { "${s.number}/${it.number}" }) { ep ->
+    itemsIndexed(s.episodes, key = { i, e -> "$i/${e.number}" }) { _, ep ->
         Row(Modifier.fillMaxWidth().padding(horizontal = PAD)) {
             Art(ep.still ?: item.backdrop, Modifier.width(136.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)))
             Spacer(Modifier.width(12.dp))

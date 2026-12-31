@@ -42,7 +42,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.okaza03.valo.AppModel
 import io.github.okaza03.valo.Devices
-import io.github.okaza03.valo.Filmography
 import io.github.okaza03.valo.Films
 import io.github.okaza03.valo.Filter
 import io.github.okaza03.valo.Library
@@ -58,6 +57,17 @@ fun PersonScreen(model: AppModel, lib: Library, name: String) {
     // their best-known part: the highest-scored title they acted in
     val known = (p.movies + p.shows).maxByOrNull { it.item.score ?: 0f }
     val costars = top(titles.flatMap { i -> (i.cast.map { it.name } + i.makers).distinct() }.filter { !same(it, name) }, 8)
+    // the filmography: ids (and whether the server has them), then the titles the filter leaves
+    val films = model.discover.filmography(name)
+    val filmIds = remember(lib, films) { (films as? Films.Done)?.let { model.discover.credits(lib, it.f) }.orEmpty() }
+    var filmFilter by rememberSaveable { mutableStateOf(FilmFilter.All) }
+    val shownFilms = filmIds.filter { (_, ours) ->
+        when (filmFilter) {
+            FilmFilter.All -> true
+            FilmFilter.OnServer -> ours
+            FilmFilter.NotOnServer -> !ours
+        }
+    }.mapNotNull { (id, _) -> model.discover.find(lib, id) }
 
     Box(Modifier.fillMaxSize().background(BG)) {
         LazyColumn(
@@ -122,7 +132,6 @@ fun PersonScreen(model: AppModel, lib: Library, name: String) {
                     }
                 }
             }
-            val films = model.discover.filmography(name)
             item(key = "films") {
                 Column(Modifier.padding(horizontal = PAD)) {
                     MonoText("Everything they've been in", 11.sp, TEAL)
@@ -134,8 +143,32 @@ fun PersonScreen(model: AppModel, lib: Library, name: String) {
                     }
                 }
             }
-            (films as? Films.Done)?.f?.takeIf { it.credits.isNotEmpty() }?.let { f ->
-                item(key = "films/list") { FilmGrid(model, lib, f) }
+            if (filmIds.isNotEmpty()) {
+                item(key = "films/filter") {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        val on = filmIds.count { it.second }
+                        Chips(
+                            filmFilter,
+                            listOf(
+                                Triple(FilmFilter.All, "All", filmIds.size),
+                                Triple(FilmFilter.OnServer, "On the server", on),
+                                Triple(FilmFilter.NotOnServer, "Not on the server", filmIds.size - on),
+                            ),
+                            { filmFilter = it },
+                        )
+                        if (shownFilms.isEmpty()) MonoText("Nothing here", 11.sp, MUTED, Modifier.padding(horizontal = PAD))
+                    }
+                }
+                // a list item per line: only the posters on screen are loaded, not a whole career's
+                items(shownFilms.chunked(FILM_COLS)) { line ->
+                    Row(Modifier.padding(horizontal = PAD), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        for (i in line) {
+                            val sub = listOfNotNull(i.year?.toString(), if (i.remote) "not on server" else null).joinToString(" · ")
+                            PosterCard(model, i, Modifier.weight(1f), sub)
+                        }
+                        repeat(FILM_COLS - line.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
             }
             if (titles.isNotEmpty()) {
                 item(key = "about") {
@@ -169,42 +202,6 @@ private enum class FilmFilter { All, OnServer, NotOnServer }
 
 /** Posters per line in the filmography. */
 private const val FILM_COLS = 3
-
-/** Everything a person has been in, and which of it is on the server. */
-@Composable
-private fun FilmGrid(model: AppModel, lib: Library, f: Filmography) {
-    val ids = remember(lib, f) { model.discover.credits(lib, f) }
-    var filter by rememberSaveable { mutableStateOf(FilmFilter.All) }
-    val on = ids.count { it.second }
-    val shown = ids.filter { (_, ours) ->
-        when (filter) {
-            FilmFilter.All -> true
-            FilmFilter.OnServer -> ours
-            FilmFilter.NotOnServer -> !ours
-        }
-    }.mapNotNull { (id, _) -> model.discover.find(lib, id) }
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Chips(
-            filter,
-            listOf(
-                Triple(FilmFilter.All, "All", ids.size),
-                Triple(FilmFilter.OnServer, "On the server", on),
-                Triple(FilmFilter.NotOnServer, "Not on the server", ids.size - on),
-            ),
-            { filter = it },
-        )
-        if (shown.isEmpty()) MonoText("Nothing here", 11.sp, MUTED, Modifier.padding(horizontal = PAD))
-        for (line in shown.chunked(FILM_COLS)) {
-            Row(Modifier.padding(horizontal = PAD), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                for (i in line) {
-                    val sub = listOfNotNull(i.year?.toString(), if (i.remote) "not on server" else null).joinToString(" · ")
-                    PosterCard(model, i, Modifier.weight(1f), sub)
-                }
-                repeat(FILM_COLS - line.size) { Spacer(Modifier.weight(1f)) }
-            }
-        }
-    }
-}
 
 @Composable
 fun ProfileScreen(model: AppModel, lib: Library) {

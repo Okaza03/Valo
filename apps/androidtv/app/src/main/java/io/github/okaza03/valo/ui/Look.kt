@@ -99,6 +99,9 @@ const val MOVING_LABEL = "Unavailable — being moved"
 /** The artwork of the titles being moved, from the latest library: it gets the MOVING band. */
 var movingArt by mutableStateOf(emptySet<String>())
 
+/** The part of the app's memory artwork off the screen may keep (Coil's own is a quarter); the rest comes back from disk. */
+const val ART_MEMORY = 0.12
+
 /**
  * A server image; a plain tile while it loads or when there is none. The
  * artwork of a title being moved carries the MOVING band, wherever it shows.

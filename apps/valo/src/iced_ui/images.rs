@@ -1,14 +1,21 @@
 //! Posters and backdrops for the Iced UI: downloaded and decoded on worker
-//! threads (like `crate::images`), kept as Iced image handles.
+//! threads, kept as Iced image handles. Unpacked they are big (a card's is
+//! about 0.7 MB, a backdrop's 3.7 MB), so cards only ask for what's on
+//! screen (`library/art.rs`), and what left it goes once [`BUDGET`] is spent.
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
+use iced::futures::channel::mpsc as wake;
+use iced::futures::{Stream, StreamExt};
 use iced::widget::image::Handle;
+use iced::Subscription;
 
 use crate::api::Client;
 
@@ -20,6 +27,10 @@ const CARD_SIDE: u32 = 512;
 /// Downloaded art is kept on disk and used again for this long, as long as
 /// the server itself lets browsers cache it.
 const KEEP: Duration = Duration::from_secs(24 * 60 * 60);
+/// Unpacked art kept in memory, in bytes. More only while it's all on screen.
+const BUDGET: usize = 96 << 20;
+/// Art drawn this recently is on screen: the library redraws every second.
+const ON_SCREEN: Duration = Duration::from_secs(3);
 
 /// Which copy of an image: card-sized or full. The same URL can be both,
 /// a poster on a card and on the movie page, and each is kept apart.
@@ -51,7 +62,8 @@ type Key = (String, Variant);
 
 enum State {
     Loading,
-    Ready(Handle, (u32, u32)),
+    /// … and when it was last drawn.
+    Ready(Handle, (u32, u32), Instant),
     Failed,
 }
 
@@ -91,8 +103,10 @@ impl Queue {
     }
 }
 
-pub struct Images {
-    /// Asked for from views, which only borrow the app: hence the cells.
+/// What's loaded and asked for, shared with the card widgets, which look
+/// when they're drawn.
+pub struct Cache {
+    /// Views and widgets only borrow this: hence the cells.
     map: RefCell<HashMap<Key, State>>,
     /// Downloads not back yet: the app polls while there are any.
     waiting: Cell<usize>,
@@ -100,8 +114,78 @@ pub struct Images {
     /// How much of the queue was there at the last poll: what's asked for
     /// since then goes on top of it, in order.
     mark: Cell<usize>,
+    /// Tells the app that the first download started: drawing can't send
+    /// it a message.
+    started: wake::UnboundedSender<()>,
+}
+
+pub struct Images {
+    cache: Rc<Cache>,
     done: Receiver<Done>,
     client: Arc<Mutex<Option<Client>>>,
+    started: Started,
+}
+
+/// The listening end of `Cache::started`, taken by the subscription.
+#[derive(Clone)]
+struct Started(Arc<Mutex<Option<wake::UnboundedReceiver<()>>>>);
+
+impl Hash for Started {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        "images".hash(h); // one per app
+    }
+}
+
+impl Started {
+    fn listen(&self) -> impl Stream<Item = ()> {
+        let rx = self.0.lock().unwrap().take();
+        iced::futures::stream::iter(rx).flatten()
+    }
+}
+
+/// What to drop to get down to `budget` bytes: the longest unseen first, and
+/// nothing seen within [`ON_SCREEN`], or it would be loaded again right away.
+fn stale<K>(mut ready: Vec<(K, usize, Duration)>, budget: usize) -> Vec<K> {
+    let mut total: usize = ready.iter().map(|r| r.1).sum();
+    ready.sort_by_key(|r| std::cmp::Reverse(r.2));
+    ready
+        .into_iter()
+        .take_while(|(_, size, unseen)| {
+            let drop = total > budget && *unseen > ON_SCREEN;
+            total -= size;
+            drop
+        })
+        .map(|(k, ..)| k)
+        .collect()
+}
+
+impl Cache {
+    /// The image's `v` copy and its size if it's ready; starts loading it
+    /// otherwise.
+    pub fn get(&self, url: &str, v: Variant) -> Option<(Handle, (u32, u32))> {
+        let mut map = self.map.borrow_mut();
+        let key = (url.to_owned(), v);
+        match map.get_mut(&key) {
+            Some(State::Ready(h, size, seen)) => {
+                *seen = Instant::now();
+                Some((h.clone(), *size))
+            }
+            Some(_) => None,
+            None => {
+                map.insert(key.clone(), State::Loading);
+                if self.waiting.replace(self.waiting.get() + 1) == 0 {
+                    let _ = self.started.unbounded_send(());
+                }
+                self.req.insert(self.mark.get(), key);
+                None
+            }
+        }
+    }
+
+    /// One download less on its way.
+    fn settled(&self) {
+        self.waiting.set(self.waiting.get().saturating_sub(1));
+    }
 }
 
 impl Images {
@@ -120,44 +204,47 @@ impl Images {
                 }
             });
         }
+        let (started, rx) = wake::unbounded();
         Self {
-            map: RefCell::default(),
-            waiting: Cell::new(0),
-            req,
-            mark: Cell::new(0),
+            cache: Rc::new(Cache {
+                map: RefCell::default(),
+                waiting: Cell::new(0),
+                req,
+                mark: Cell::new(0),
+                started,
+            }),
             done,
             client,
+            started: Started(Arc::new(Mutex::new(Some(rx)))),
         }
+    }
+
+    /// Fires when downloads start, for the app to look at [`Images::busy`].
+    pub fn started(&self) -> Subscription<()> {
+        Subscription::run_with(self.started.clone(), Started::listen)
+    }
+
+    /// For a widget that asks for its art when it's drawn.
+    pub fn cache(&self) -> Rc<Cache> {
+        self.cache.clone()
     }
 
     /// Credentials for the server the images come from; clears the cache.
     pub fn set_client(&mut self, c: Option<Client>) {
         *self.client.lock().unwrap() = c;
-        self.map.get_mut().clear();
-        self.waiting.set(0);
+        self.cache.map.borrow_mut().clear();
+        self.cache.waiting.set(0);
     }
 
-    /// The image's `v` copy and its size if it's ready; starts loading it
-    /// otherwise.
+    /// See [`Cache::get`].
     pub fn get(&self, url: &str, v: Variant) -> Option<(Handle, (u32, u32))> {
-        let mut map = self.map.borrow_mut();
-        let key = (url.to_owned(), v);
-        match map.get(&key) {
-            Some(State::Ready(h, size)) => Some((h.clone(), *size)),
-            Some(_) => None,
-            None => {
-                map.insert(key.clone(), State::Loading);
-                self.waiting.set(self.waiting.get() + 1);
-                self.req.insert(self.mark.get(), key);
-                None
-            }
-        }
+        self.cache.get(url, v)
     }
 
     /// Its `v` copy couldn't be downloaded or decoded: show a stand-in for good.
     pub fn failed(&self, url: &str, v: Variant) -> bool {
         matches!(
-            self.map.borrow().get(&(url.to_owned(), v)),
+            self.cache.map.borrow().get(&(url.to_owned(), v)),
             Some(State::Failed)
         )
     }
@@ -165,13 +252,13 @@ impl Images {
     /// Drop every copy of `url`, so it's downloaded again (after it changed
     /// on the server under the same address).
     pub fn forget(&self, url: &str) {
-        let mut map = self.map.borrow_mut();
+        let mut map = self.cache.map.borrow_mut();
         map.retain(|(u, _), state| {
             if u != url {
                 return true;
             }
             if matches!(state, State::Loading) {
-                self.waiting.set(self.waiting.get().saturating_sub(1));
+                self.cache.settled();
             }
             false
         });
@@ -182,24 +269,35 @@ impl Images {
 
     /// Downloads are on their way: poll for them.
     pub fn busy(&self) -> bool {
-        self.waiting.get() > 0
+        self.cache.waiting.get() > 0
     }
 
     /// Take in the images that arrived. True when any did (redraw).
     pub fn poll(&mut self) -> bool {
-        self.mark.set(self.req.len());
+        self.cache.mark.set(self.cache.req.len());
         let mut any = false;
+        let mut map = self.cache.map.borrow_mut();
         while let Ok((key, img)) = self.done.try_recv() {
-            let map = self.map.get_mut();
             let Some(slot) = map.get_mut(&key) else {
                 continue; // the cache was cleared
             };
             *slot = match img {
-                Some((w, h, rgba)) => State::Ready(Handle::from_rgba(w, h, rgba), (w, h)),
+                Some((w, h, rgba)) => {
+                    State::Ready(Handle::from_rgba(w, h, rgba), (w, h), Instant::now())
+                }
                 None => State::Failed,
             };
-            self.waiting.set(self.waiting.get().saturating_sub(1));
+            self.cache.settled();
             any = true;
+        }
+        let ready = map.iter().filter_map(|(k, s)| match s {
+            State::Ready(_, (w, h), seen) => {
+                Some((k.clone(), (w * h * 4) as usize, seen.elapsed()))
+            }
+            _ => None,
+        });
+        for k in stale(ready.collect(), BUDGET) {
+            map.remove(&k);
         }
         any
     }
@@ -275,7 +373,8 @@ fn load(c: &Client, url: &str, max_side: u32) -> Option<(u32, u32, Vec<u8>)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Queue, Variant};
+    use super::{stale, Queue, Variant};
+    use std::time::Duration;
 
     fn key(s: &str) -> (String, Variant) {
         (s.to_owned(), Variant::Card)
@@ -296,6 +395,15 @@ mod tests {
         }
         let order: Vec<String> = (0..4).map(|_| q.pop().0).collect();
         assert_eq!(order, ["d", "e", "b", "c"]);
+    }
+
+    #[test]
+    fn art_that_left_the_screen_goes_oldest_first() {
+        let s = Duration::from_secs;
+        let art = vec![("a", 10, s(9)), ("on screen", 10, s(1)), ("b", 10, s(60))];
+        assert!(stale(art.clone(), 30).is_empty());
+        assert_eq!(stale(art.clone(), 25), ["b"]);
+        assert_eq!(stale(art, 0), ["b", "a"]);
     }
 
     #[test]

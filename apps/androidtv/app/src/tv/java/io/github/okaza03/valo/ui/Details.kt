@@ -195,7 +195,7 @@ fun DetailsScreen(model: AppModel, lib: Library, item: Item) {
                             contentPadding = PaddingValues(horizontal = EDGE),
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            items(s.episodes, key = { it.id }) { ep ->
+                            itemsIndexed(s.episodes, key = { i, e -> "$i/${e.id}" }) { _, ep ->
                                 val e = model.entry(ep.id)
                                 val sub = buildList {
                                     add("E${ep.number}")

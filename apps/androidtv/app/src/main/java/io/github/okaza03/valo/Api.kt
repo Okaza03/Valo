@@ -232,7 +232,7 @@ data class Library(val movies: List<Item> = emptyList(), val series: List<Item> 
         .entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
         .map { it.key }
 
-    /** Resolve relative URLs, tag ids by kind, drop what can't be played. */
+    /** Resolve relative URLs, tag ids by kind, drop what can't be played and ids seen before (lists need them unique, or Compose crashes). */
     fun finish(base: String): Library {
         fun fix(u: String?) = u?.let { join(base, it) }
         fun subs(l: List<Subtitle>) = l.filter { it.url.isNotEmpty() }.map { it.copy(url = join(base, it.url)) }
@@ -260,9 +260,9 @@ data class Library(val movies: List<Item> = emptyList(), val series: List<Item> 
             )
         }
         return Library(
-            movies = movies.map { item(it, Kind.Movie) }.filter { it.stream != null }.sortedWith(titleOrder),
+            movies = movies.map { item(it, Kind.Movie) }.filter { it.stream != null }.distinctBy { it.id }.sortedWith(titleOrder),
             series = series.map { item(it, Kind.Series) }
-                .filter { s -> s.seasons.any { it.episodes.isNotEmpty() } }.sortedWith(titleOrder),
+                .filter { s -> s.seasons.any { it.episodes.isNotEmpty() } }.distinctBy { it.id }.sortedWith(titleOrder),
         )
     }
 }
