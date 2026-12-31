@@ -21,7 +21,8 @@ class HomeCard(
     val removable: Boolean = false,
 )
 
-class HomeRow(val title: String, val wide: Boolean, val cards: List<HomeCard>)
+/** `key`: its layout key. Titles repeat: two addons can both have a "Popular · Movies". */
+class HomeRow(val key: String, val title: String, val wide: Boolean, val cards: List<HomeCard>)
 
 /** The home page's own rows in their usual order (their layout keys). The addon catalogs go between the first four and the rest. */
 private val HOME_ROWS = listOf("continue", "mylist", "recent", "top", "movies", "series", "genres")
@@ -31,9 +32,9 @@ private const val CATALOG_ROW = 40
 
 fun homeRows(model: AppModel, lib: Library): List<HomeRow> {
     val out = ArrayList<HomeRow>()
-    fun posters(title: String, items: List<Item>) = HomeRow(title, false, items.map { i ->
+    fun posters(key: String, title: String, items: List<Item>) = HomeRow(key, title, false, items.map { i ->
         HomeCard(
-            "$title/${i.id}", i, i.title,
+            "$key/${i.id}", i, i.title,
             // an addon's title the server doesn't have
             if (i.remote) listOfNotNull(i.year?.toString(), "not on server").joinToString(" · ") else i.year?.toString(),
             i.poster,
@@ -65,23 +66,23 @@ fun homeRows(model: AppModel, lib: Library): List<HomeRow> {
                         )
                     }
                 }
-                if (cont.isNotEmpty()) out += HomeRow("Continue watching", true, cont)
+                if (cont.isNotEmpty()) out += HomeRow(key, "Continue watching", true, cont)
             }
-            "mylist" -> model.myList(lib).takeIf { it.isNotEmpty() }?.let { out += posters("My list", it) }
+            "mylist" -> model.myList(lib).takeIf { it.isNotEmpty() }?.let { out += posters(key, "My list", it) }
             "recent" -> lib.all.filter { it.added != null }.sortedByDescending { it.added }.take(24)
-                .takeIf { it.isNotEmpty() }?.let { out += posters("Recently added", it) }
-            "top" -> model.topRated(lib).takeIf { it.isNotEmpty() }?.let { out += posters("Top rated", it.take(24)) }
+                .takeIf { it.isNotEmpty() }?.let { out += posters(key, "Recently added", it) }
+            "top" -> model.topRated(lib).takeIf { it.isNotEmpty() }?.let { out += posters(key, "Top rated", it.take(24)) }
             // the rest in a random order (the same all session), so the home page isn't A to Z
-            "movies" -> if (lib.movies.isNotEmpty()) out += posters("Movies", model.shuffled(lib.movies, "movies").take(30))
-            "series" -> if (lib.series.isNotEmpty()) out += posters("TV shows", model.shuffled(lib.series, "series").take(30))
+            "movies" -> if (lib.movies.isNotEmpty()) out += posters(key, "Movies", model.shuffled(lib.movies, "movies").take(30))
+            "series" -> if (lib.series.isNotEmpty()) out += posters(key, "TV shows", model.shuffled(lib.series, "series").take(30))
             "genres" -> for (g in lib.genres().filter { layout.shows("genre:$it") }.take(8)) {
                 val items = model.shuffled(lib.all.filter { g in it.genres }, g).take(30)
-                if (items.size >= 2) out += posters(g, items)
+                if (items.size >= 2) out += posters("genre:$g", g, items)
             }
             else -> catalogs.find { it.key == key }?.let { c ->
                 // titles we have play, the rest can be requested
                 val items = c.ids.take(CATALOG_ROW).mapNotNull { model.discover.find(lib, it) }
-                if (items.isNotEmpty()) out += posters(c.title, items)
+                if (items.isNotEmpty()) out += posters(key, c.title, items)
             }
         }
     }

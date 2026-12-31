@@ -33,7 +33,22 @@ pub const APP_NAME: &str = if TEST { "Valo Test" } else { "Valo" };
 /// The settings and cache folders' name.
 pub const DATA_DIR: &str = if TEST { "valo-test" } else { "valo" };
 
+/// Give big blocks (video frames, unpacked artwork) back to the system once
+/// they're freed. By default glibc raises this limit to the biggest block it
+/// has seen, then keeps them all: hundreds of MB after a video.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn return_big_blocks() {
+    extern "C" {
+        fn mallopt(param: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
+    }
+    const M_MMAP_THRESHOLD: std::ffi::c_int = -3;
+    // SAFETY: glibc's mallopt, called before any other thread starts
+    unsafe { mallopt(M_MMAP_THRESHOLD, 256 * 1024) };
+}
+
 fn main() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    return_big_blocks();
     // video files on the command line play right away
     let paths: Vec<PathBuf> = std::env::args_os()
         .skip(1)

@@ -37,11 +37,13 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
+import coil3.SingletonImageLoader
 import io.github.okaza03.valo.Addons
 import io.github.okaza03.valo.AppModel
 import io.github.okaza03.valo.Client
@@ -68,6 +70,14 @@ sealed interface SubPick {
 
 /** Subtitles from the addons, at most this many. */
 const val ADDON_SUBS = 12
+
+/**
+ * How much of the video to buffer, given the memory Android lets the app have
+ * (`max`). ExoPlayer's own answer is up to 144 MB whatever the device: more
+ * than many TVs allow the whole app, so high-bitrate films ran it out of
+ * memory and it crashed.
+ */
+fun bufferBytes(max: Long): Int = (max / 4).coerceIn(16L shl 20, 64L shl 20).toInt()
 
 /** "On time", "0.3 s later", "1.5 s earlier" */
 fun delayText(ms: Long) = when {
@@ -134,11 +144,14 @@ fun VideoPlayer(
     var subView by remember { mutableStateOf<SubtitleView?>(null) }
 
     val player = remember(key) {
+        // the menus' artwork makes room for the video; it comes back from disk
+        SingletonImageLoader.get(context).memoryCache?.clear()
         val auth = model.client?.authFor(url)
         val http = OkHttpDataSource.Factory(Client.http)
             .setDefaultRequestProperties(if (auth != null) mapOf("Authorization" to auth) else emptyMap())
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(http))
+            .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(bufferBytes(Runtime.getRuntime().maxMemory())).build())
             // try the next decoder when the preferred one fails on this device
             .setRenderersFactory(DefaultRenderersFactory(context).setEnableDecoderFallback(true))
             .setAudioAttributes(

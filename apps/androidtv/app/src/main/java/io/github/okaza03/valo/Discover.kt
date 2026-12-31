@@ -212,7 +212,7 @@ class Discover(private val scope: CoroutineScope, private val model: AppModel) {
     private fun rebuild(lib: Library) {
         val ours = Ours(lib)
         shown = rows.map { r ->
-            Shown(r.key, r.title, r.source, r.service, r.kind, r.items.map { keep(ours, it) })
+            Shown(r.key, r.title, r.source, r.service, r.kind, r.items.map { keep(ours, it) }.distinct())
         }
     }
 
@@ -312,7 +312,7 @@ class Discover(private val scope: CoroutineScope, private val model: AppModel) {
                     parts[n] = runCatching { withContext(Dispatchers.IO) { Addons.search(s, t) } }.getOrDefault(emptyList())
                     left--
                     val ours = model.library?.let(::Ours)
-                    val ids = Addons.merge(parts).filter { ours?.find(it) == null }.map { keep(null, it) }
+                    val ids = Addons.merge(parts).filter { ours?.find(it) == null }.map { keep(null, it) }.distinct()
                     results = Triple(t, ids, left > 0)
                 }
             }

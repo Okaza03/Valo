@@ -6,12 +6,13 @@ use iced::widget::{
     button, column, container, image, mouse_area, row, scrollable, space, stack, text, tooltip,
     Space,
 };
-use iced::{Background, Border, Color, ContentFit, Element, Length, Padding, Rectangle};
+use iced::{Background, Border, Color, Element, Length, Padding, Size};
 
 use super::super::icon::{self, Icon};
 use super::super::images::{Images, Variant};
 use super::super::spaced::{heading, mono};
 use super::super::style::{self, black, c, white, BOLD};
+use super::art::Art;
 use super::Msg;
 use crate::ui::theme;
 
@@ -60,7 +61,7 @@ pub struct Card {
 
 /// `url`'s artwork covering `w`×`h`: cropped to fit, keeping the top of tall
 /// images (faces, titles). A colored stand-in
-/// with the title until it's loaded, or if it can't be.
+/// with the title if it can't be loaded.
 pub fn art<'a>(
     images: &Images,
     url: Option<&str>,
@@ -69,48 +70,16 @@ pub fn art<'a>(
     h: f32,
     radius: f32,
 ) -> Element<'a, Msg> {
-    let v = Variant::for_size(w, h);
-    if let Some((handle, (iw, ih))) = url.and_then(|u| images.get(u, v)) {
-        let (iw, ih) = (iw as f32, ih as f32);
-        let (ta, ra) = (iw / ih.max(1.0), w / h.max(1.0));
-        let crop = if ta > ra {
-            let cw = ih * ra;
-            Rectangle {
-                x: ((iw - cw) / 2.0) as u32,
-                y: 0,
-                width: cw as u32,
-                height: ih as u32,
-            }
-        } else {
-            let ch = iw / ra;
-            Rectangle {
-                x: 0,
-                y: (0.15 * (ih - ch)) as u32,
-                width: iw as u32,
-                height: ch as u32,
-            }
-        };
-        return image(handle)
-            .crop(crop)
-            .width(w)
-            .height(h)
-            .content_fit(ContentFit::Fill)
-            .border_radius(radius)
-            .into();
+    match url {
+        Some(u) if !images.failed(u, Variant::for_size(w, h)) => Art {
+            cache: images.cache(),
+            url: u.to_owned(),
+            size: Size::new(w, h),
+            radius,
+        }
+        .into(),
+        _ => placeholder(title, w, h, radius),
     }
-    let loading = url.is_some_and(|u| !images.failed(u, v));
-    if loading {
-        return container(space())
-            .width(w)
-            .height(h)
-            .style(move |_| container::Style {
-                background: Some(Background::Color(style::c(theme::pal().surface))),
-                border: iced::border::rounded(radius),
-                ..container::Style::default()
-            })
-            .into();
-    }
-    placeholder(title, w, h, radius)
 }
 
 /// Artwork stand-in: a colored tile with the title on it.

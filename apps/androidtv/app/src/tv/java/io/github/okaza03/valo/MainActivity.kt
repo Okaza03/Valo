@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
+import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import io.github.okaza03.valo.ui.ART_MEMORY
 import io.github.okaza03.valo.ui.Arrivals
 import io.github.okaza03.valo.ui.DetailsScreen
 import io.github.okaza03.valo.ui.GridScreen
@@ -50,6 +52,7 @@ class MainActivity : ComponentActivity() {
                 ImageLoader.Builder(ctx)
                     .components { add(OkHttpNetworkFetcherFactory(callFactory = { images })) }
                     .crossfade(true)
+                    .memoryCache { MemoryCache.Builder().maxSizePercent(ctx, ART_MEMORY).build() }
                     .build()
             }
             ValoTheme {

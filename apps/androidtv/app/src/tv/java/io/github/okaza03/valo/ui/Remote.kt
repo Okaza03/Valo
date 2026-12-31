@@ -128,7 +128,7 @@ fun RemoteScreen(model: AppModel, lib: Library, item: Item) {
                     Column {
                         RowTitle("Top billed")
                         LazyRow(contentPadding = PaddingValues(horizontal = EDGE), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(item.cast.take(15), key = { it.name }) { c ->
+                            items(item.cast.distinctBy { it.name }.take(15), key = { it.name }) { c ->
                                 PersonCard(c.name, c.photo, c.character?.takeIf { it.isNotBlank() }) { model.push(Screen.Person(c.name)) }
                             }
                         }
@@ -147,7 +147,7 @@ fun RemoteScreen(model: AppModel, lib: Library, item: Item) {
                     Column {
                         RowTitle(s.label, s.episodes.size)
                         LazyRow(contentPadding = PaddingValues(horizontal = EDGE), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            items(s.episodes, key = { "${s.number}/${it.number}" }) { ep ->
+                            itemsIndexed(s.episodes, key = { i, e -> "$i/${e.number}" }) { _, ep ->
                                 ArtCard(
                                     art = ep.still ?: item.backdrop, title = ep.title.ifEmpty { "Episode ${ep.number}" },
                                     sub = listOfNotNull("E${ep.number}", ep.aired?.let(::dateLong)).joinToString(" · "),

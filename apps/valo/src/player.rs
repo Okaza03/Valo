@@ -21,10 +21,14 @@ use ffmpeg_next as ffmpeg;
 use crate::audio::AudioShared;
 
 const MAX_QUEUED_FRAMES: usize = 5;
-/// While little audio is buffered, read on past [`MAX_QUEUED_FRAMES`] up to
-/// this many frames: some files put a second or so of video before their first
-/// audio, and the clock (driven by audio) would never start.
-const MAX_STARVED_FRAMES: usize = 48;
+/// While little audio is buffered, read on past [`MAX_QUEUED_FRAMES`]: some
+/// files put a second or so of video before their first audio, and the clock
+/// (driven by audio) would never start. Up to this many video packets wait
+/// undecoded meanwhile: a decoded 1080p frame takes 8 MB.
+const MAX_HELD_PACKETS: usize = 48;
+/// Decoder threads at most: each one keeps a frame of its own (25 MB in 4K),
+/// and one per core was up to 16 of them.
+const MAX_THREADS: usize = 8;
 const MAX_VIDEO_WIDTH: u32 = 1920;
 
 /// Where a video comes from.
@@ -220,6 +224,9 @@ impl Drop for Player {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+        // FFmpeg's interrupt callback keeps `sh` alive for good (see
+        // `open_input`): its frames, 8 MB each, have to go here
+        *self.sh.vq.lock().unwrap() = VecDeque::new();
         self.audio.reset();
     }
 }
@@ -241,6 +248,8 @@ struct Decoder {
     /// The RGBA scaler, and the source format and size it was made for.
     scaler: Option<(scaling::Context, (Pixel, u32, u32))>,
     audio: Option<ADec>,
+    /// Video read ahead of its turn, on the way to the audio behind it.
+    held: VecDeque<Packet>,
     duration: f64,
     need_base: bool,
     specs: Option<crate::specs::Specs>,
@@ -450,7 +459,7 @@ impl Decoder {
         // 4K HEVC, which then falls behind in busy scenes and stutters
         vctx.set_threading(codec::threading::Config {
             kind: codec::threading::Type::Frame,
-            count: 0, // one per core
+            count: thread::available_parallelism().map_or(4, |n| n.get().min(MAX_THREADS)),
         });
         if hw {
             *sh.device.lock().unwrap() = crate::hwdec::attach(&mut vctx);
@@ -472,6 +481,7 @@ impl Decoder {
             vdec,
             scaler: None,
             audio: adec,
+            held: VecDeque::new(),
             need_base: true,
         })
     }
@@ -479,7 +489,7 @@ impl Decoder {
     fn run(&mut self, sh: &Shared, audio: &AudioShared, rx: &Receiver<Cmd>) -> Result<()> {
         let mut skip_until = 0.0;
         let mut drained = false;
-        let mut pkt = Packet::empty();
+        let mut ended = false; // everything is read, not all of it decoded
         let mut errors = 0;
         while !sh.quit.load(Relaxed) {
             while let Ok(Cmd::Seek(t)) = rx.try_recv() {
@@ -489,12 +499,14 @@ impl Decoder {
                     if let Some(a) = self.audio.as_mut() {
                         a.dec.flush();
                     }
+                    self.held.clear();
                     sh.vq.lock().unwrap().clear();
                     audio.reset();
                     sh.set_base(t);
                     skip_until = t;
                     self.need_base = false;
                     drained = false;
+                    ended = false;
                     sh.eof.store(false, Relaxed);
                 }
             }
@@ -502,24 +514,38 @@ impl Decoder {
                 thread::sleep(Duration::from_millis(20));
                 continue;
             }
-            let queued = sh.vq.lock().unwrap().len();
+            let room = sh.vq.lock().unwrap().len() < MAX_QUEUED_FRAMES;
+            if room {
+                if let Some(pkt) = self.held.pop_front() {
+                    self.decode_video(&pkt, sh, skip_until)?;
+                    continue;
+                }
+                if ended {
+                    let _ = self.vdec.send_eof();
+                    self.drain_video(sh, skip_until)?;
+                    drained = true;
+                    sh.eof.store(true, Relaxed);
+                    continue;
+                }
+            }
             let starved = self.audio.is_some() && audio.buffered_secs() < 0.3;
-            let full = if starved {
-                queued >= MAX_STARVED_FRAMES
-            } else {
-                queued >= MAX_QUEUED_FRAMES
-            };
-            if full || audio.buffered_secs() > 1.0 {
+            let read_on = room || (starved && self.held.len() < MAX_HELD_PACKETS);
+            if ended || !read_on || audio.buffered_secs() > 1.0 {
                 thread::sleep(Duration::from_millis(4));
                 continue;
             }
+            // a new one each time: reading into a used packet doesn't free what
+            // it held, and the whole film piled up in memory as it played
+            let mut pkt = Packet::empty();
             match pkt.read(&mut self.ictx) {
                 Ok(()) => {
                     errors = 0;
                     let i = pkt.stream();
                     if i == self.vidx {
-                        if self.vdec.send_packet(&pkt).is_ok() {
-                            self.drain_video(sh, skip_until)?;
+                        if room {
+                            self.decode_video(&pkt, sh, skip_until)?;
+                        } else {
+                            self.held.push_back(pkt);
                         }
                     } else if self.audio.as_ref().is_some_and(|a| a.idx == i)
                         && self.audio.as_mut().unwrap().dec.send_packet(&pkt).is_ok()
@@ -528,14 +554,11 @@ impl Decoder {
                     }
                 }
                 Err(ffmpeg::Error::Eof) => {
-                    let _ = self.vdec.send_eof();
-                    self.drain_video(sh, skip_until)?;
                     if let Some(a) = self.audio.as_mut() {
                         let _ = a.dec.send_eof();
                     }
                     self.drain_audio(audio, skip_until)?;
-                    drained = true;
-                    sh.eof.store(true, Relaxed);
+                    ended = true;
                 }
                 Err(e) => {
                     errors += 1;
@@ -548,6 +571,13 @@ impl Decoder {
                     thread::sleep(Duration::from_millis(5));
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn decode_video(&mut self, pkt: &Packet, sh: &Shared, skip_until: f64) -> Result<()> {
+        if self.vdec.send_packet(pkt).is_ok() {
+            self.drain_video(sh, skip_until)?;
         }
         Ok(())
     }
