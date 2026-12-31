@@ -203,7 +203,7 @@ private fun PlayButtons(model: AppModel, item: Item) {
                 entry?.watched == true -> "Watch Again"
                 else -> "Play"
             },
-            { model.push(Screen.Player(item.id)) }, wide, primary = true, icon = R.drawable.ic_play,
+            { model.push(Screen.Player(item.id, fromStart = entry?.watched == true)) }, wide, primary = true, icon = R.drawable.ic_play,
         )
         if (e != null) Btn("Start over", { model.push(Screen.Player(item.id, fromStart = true)) }, wide)
         return
