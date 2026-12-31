@@ -1,5 +1,11 @@
 # valo
 
+## 0.16.0
+
+### Minor Changes
+
+- 5cc50fb: Android TV: potato mode, in the profile menu, makes the app plainer and lighter for TVs that struggle. After a crash, the next start says why and offers it.
+
 ## 0.15.3
 
 ### Patch Changes
