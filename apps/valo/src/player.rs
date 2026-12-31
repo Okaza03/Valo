@@ -26,8 +26,8 @@ const MAX_QUEUED_FRAMES: usize = 5;
 /// (driven by audio) would never start. Up to this many video packets wait
 /// undecoded meanwhile: a decoded 1080p frame takes 8 MB.
 const MAX_HELD_PACKETS: usize = 48;
-/// Decoder threads at most. Each one keeps a frame of its own (25 MB in 4K),
-/// and past this many they no longer help playback keep up.
+/// Decoder threads at most: each one keeps a frame of its own (25 MB in 4K),
+/// and one per core was up to 16 of them.
 const MAX_THREADS: usize = 8;
 const MAX_VIDEO_WIDTH: u32 = 1920;
 
