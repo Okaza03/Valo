@@ -141,7 +141,7 @@ private fun Tile(name: String, color: Color?, tags: String, modifier: Modifier, 
         Card(
             onClick = onClick,
             shape = CardDefaults.shape(shape),
-            scale = CardDefaults.scale(focusedScale = 1.1f),
+            scale = CardDefaults.scale(focusedScale = grown(1.1f)),
             border = CardDefaults.border(focusedBorder = Border(BorderStroke(3.dp, TEXT), shape = shape)),
             colors = CardDefaults.colors(containerColor = color ?: Color.Transparent),
             modifier = modifier.size(TILE),

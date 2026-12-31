@@ -59,9 +59,12 @@ object Addons {
         return null
     }
 
+    // compiled once: every title goes through it at each start
+    private val notWord = Regex("[^\\p{L}\\p{N}]+")
+
     /** "The Backrooms!" and "backrooms" alike. */
     fun titleKey(t: String): String {
-        val words = t.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }.map { it.lowercase() }
+        val words = t.split(notWord).filter { it.isNotEmpty() }.map { it.lowercase() }
         val skip = words.size > 1 && words.first() in setOf("the", "a", "an")
         return words.drop(if (skip) 1 else 0).joinToString("")
     }

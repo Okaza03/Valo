@@ -13,6 +13,7 @@ class MemoryTest {
     fun theVideoBufferLeavesRoomForTheApp() {
         for (max in listOf(96, 128, 192, 256, 512)) assertTrue("$max MB", bufferBytes(max * mb) <= max * mb / 4)
         assertEquals(64 * mb, bufferBytes(512 * mb).toLong())
+        assertEquals(32 * mb, bufferBytes(512 * mb, potato = true).toLong())
     }
 
     /** Lists crash on a repeated id. */

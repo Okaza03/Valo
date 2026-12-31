@@ -248,6 +248,7 @@ private fun ProfileMenu(model: AppModel) {
                 MenuItem("Profile") { model.push(Screen.Profile) },
                 null,
                 MenuItem(if (model.busy) "Refreshing…" else "Refresh library") { model.loadLibrary() },
+                MenuItem(if (potato) "Potato mode: on" else "Potato mode: off", model::togglePotato),
                 MenuItem("Change server", model::changeServer),
                 null,
                 if (model.profile != null) MenuItem("Switch profile", model::switchProfile) else null,

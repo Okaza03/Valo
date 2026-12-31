@@ -2,6 +2,7 @@
 // Folder-listing servers aren't supported here; the desktop app crawls those.
 package io.github.okaza03.valo
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -10,6 +11,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -515,12 +517,14 @@ class Client(val base: String, val info: ServerInfo, @Volatile var token: String
         runCatching { http.newCall(request("/api/logout").post(ByteArray(0).toRequestBody()).build()).execute().close() }
     }
 
+    @OptIn(ExperimentalSerializationApi::class)
     fun library(): Library = call(request("/api/library").build(), "Can't load the library") { r ->
         if (r.code in listOf(404, 405, 501)) {
             throw ServerError("This server has a Valo API but no library (/api/library).")
         }
         if (!r.isSuccessful) r.fail("Can't load the library")
-        runCatching { json.decodeFromString<Library>(r.body.string()) }
+        // read as it arrives: a big library's text alone can be more than a TV has room for
+        runCatching { json.decodeFromStream<Library>(r.body.byteStream()) }
             .getOrElse { throw ServerError("The server sent a library this app doesn't understand: ${it.message}") }
             .finish(base)
     }

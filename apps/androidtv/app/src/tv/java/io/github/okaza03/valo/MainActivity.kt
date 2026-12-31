@@ -8,13 +8,18 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import io.github.okaza03.valo.ui.ART_MEMORY
+import io.github.okaza03.valo.ui.memoryBytes
 import io.github.okaza03.valo.ui.Arrivals
+import io.github.okaza03.valo.ui.Crashed
 import io.github.okaza03.valo.ui.DetailsScreen
 import io.github.okaza03.valo.ui.GridScreen
 import io.github.okaza03.valo.ui.HomeScreen
@@ -38,9 +43,13 @@ private const val HOLD_MS = 500L
 
 class MainActivity : ComponentActivity() {
     private val model: AppModel by viewModels()
+    /** Why the app closed by itself last time, until the user has read it. */
+    private var crash by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Crash.watch(this)
+        if (savedInstanceState == null) crash = Crash.last(this, model.prefs)
         // images on our server need the sign-in token; ones on a CDN don't get it
         val images = Client.http.newBuilder().addInterceptor { chain ->
             val req = chain.request()
@@ -52,7 +61,7 @@ class MainActivity : ComponentActivity() {
                 ImageLoader.Builder(ctx)
                     .components { add(OkHttpNetworkFetcherFactory(callFactory = { images })) }
                     .crossfade(true)
-                    .memoryCache { MemoryCache.Builder().maxSizePercent(ctx, ART_MEMORY).build() }
+                    .memoryCache { MemoryCache.Builder().maxSizeBytes((memoryBytes(ctx) * ART_MEMORY).toLong()).build() }
                     .build()
             }
             ValoTheme {
@@ -61,15 +70,15 @@ class MainActivity : ComponentActivity() {
                     App(model)
                     // one popup at a time: What's new, then the password an admin asked for, then new titles
                     val notes = model.whatsNew
-                    if (notes != null && !model.splash && model.screen == Screen.Home) {
+                    if (crash == null && notes != null && !model.splash && model.screen == Screen.Home) {
                         WhatsNew(notes, model::closeWhatsNew)
                     }
-                    val home = !model.splash && model.screen == Screen.Home
+                    val home = crash == null && !model.splash && model.screen == Screen.Home
                     if (notes == null && home && model.askPassword) PasswordPrompt(model)
                     // new titles, once the user is browsing (never over the player)
                     val lib = model.library
                     val browsing = model.screen == Screen.Home || model.screen is Screen.Grid
-                    if (lib != null && notes == null && !model.askPassword && !model.splash && browsing &&
+                    if (crash == null && lib != null && notes == null && !model.askPassword && !model.splash && browsing &&
                         model.query.isBlank() && (model.arrivals.isNotEmpty() || model.departures.isNotEmpty())
                     ) {
                         Arrivals(model, lib)
@@ -78,6 +87,7 @@ class MainActivity : ComponentActivity() {
                         ready = model.screen !is Screen.Loading,
                         hold = model.screen == Screen.Home,
                     ) { model.splash = false }
+                    crash?.let { Crashed(model, it) { crash = null } }
                 }
             }
         }
