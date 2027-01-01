@@ -67,7 +67,7 @@ fun Crashed(model: AppModel, why: String, onClose: () -> Unit) {
             Text("Valo closed by itself last time", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = TEXT)
             Text(
                 if (potato) "Potato mode is already on. A photo of this helps us fix it: github.com/Okaza03/Valo/issues"
-                else "Potato mode makes Valo plainer and lighter, for TVs that struggle. You can turn it off in the menu at the top right. " +
+                else "Potato mode makes Valo plainer and lighter, for TVs that struggle. You can turn it off in Settings, in the menu at the top right. " +
                     "If it keeps closing, a photo of this helps us fix it: github.com/Okaza03/Valo/issues",
                 fontSize = 15.sp, color = MUTED,
             )

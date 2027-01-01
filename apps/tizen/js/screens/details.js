@@ -7,6 +7,7 @@ import { cardRow, cardHeight } from "../rows.js";
 import { Page, menu, posterRow } from "../ui.js";
 import { inProgress, isWatched, fraction } from "../model.js";
 import { isRemote } from "../discover.js";
+import { prefs } from "../store.js";
 import { makers, people, remoteRows, titleRows } from "../info.js";
 import { peopleRow } from "./people.js";
 
@@ -144,7 +145,7 @@ export function detailsScreen(model, s) {
           h("div", { class: "muted", style: "font-size:12rem" }, "— " + [r.source, r.score].filter(Boolean).join(" · "))))) : null));
     }
 
-    const bd = item.backdrop || item.poster;
+    const bd = !prefs.potato && (item.backdrop || item.poster);
     return h("div", { class: "layer" },
       bd ? h("div", { class: "backdrop" }, art(bd, media, 640)) : null,
       scroller("vscroll rows details", { "data-sk": "details", "data-top": "24" }, sections));

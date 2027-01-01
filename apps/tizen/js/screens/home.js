@@ -5,6 +5,7 @@ import { h, card, metaLine, art, logo, scroller, moving } from "../dom.js";
 import { cardRow, cardHeight } from "../rows.js";
 import { Page, topBar, menu, listItem } from "../ui.js";
 import { focused, scrollNow } from "../focus.js";
+import { prefs } from "../store.js";
 
 /** Focus stays on a card this long before the page's top shows its title. */
 const HERO_REST_MS = 250;
@@ -26,7 +27,7 @@ export function homeScreen(model) {
     while (hero.firstChild) hero.removeChild(hero.firstChild);
     while (backdrop.firstChild) backdrop.removeChild(backdrop.firstChild);
     if (!item) return;
-    const bd = item.backdrop || item.poster;
+    const bd = !prefs.potato && (item.backdrop || item.poster);
     if (bd) [].concat(art(bd, media, 640)).forEach(n => backdrop.appendChild(n));
     hero.appendChild(item.logo
       ? logo(item.logo, media, item.title)
@@ -41,10 +42,10 @@ export function homeScreen(model) {
   function same() {
     rows = model.homeRows(model.library);
     const now = {
-      library: model.library, moving: moving.art,
+      library: model.library, moving: moving.art, potato: prefs.potato,
       rest: JSON.stringify([model.shownName, model.client.name, model.discover.sources().length, rows], (k, v) => (k === "item" ? undefined : v)),
     };
-    const is = !!drawn && drawn.library === now.library && drawn.moving === now.moving && drawn.rest === now.rest;
+    const is = !!drawn && drawn.library === now.library && drawn.moving === now.moving && drawn.potato === now.potato && drawn.rest === now.rest;
     drawn = now;
     return is;
   }

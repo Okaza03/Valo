@@ -11,6 +11,7 @@ import { gridScreen, searchScreen, streamingScreen } from "./screens/browse.js";
 import { personScreen, profileScreen } from "./screens/people.js";
 import { showPopups } from "./popups.js";
 import { loadWebapis } from "./video.js";
+import { prefs } from "./store.js";
 
 const KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACK: 10009, ESC: 27, BACKSPACE: 8 };
 /** Holding OK this long opens a card's menu. */
@@ -42,6 +43,7 @@ function create(s) {
 }
 
 function render() {
+  document.body.classList.toggle("potato", prefs.potato);
   const s = model.screen;
   // screens no longer on the stack go
   screens.forEach((page, entry) => {

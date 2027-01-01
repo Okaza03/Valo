@@ -53,6 +53,8 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
+import androidx.tv.material3.Switch
+import androidx.tv.material3.SwitchDefaults
 import androidx.tv.material3.Text
 import io.github.okaza03.valo.AppModel
 import io.github.okaza03.valo.Filter
@@ -204,6 +206,7 @@ private fun ProfileMenu(model: AppModel) {
     val user = model.shownName?.takeIf { model.client?.token != null } ?: "Guest"
     var open by remember { mutableStateOf(false) }
     var wasOpen by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(false) }
     val button = remember { FocusRequester() }
     LaunchedEffect(open) {
         if (open) wasOpen = true else if (wasOpen) runCatching { button.requestFocus() }
@@ -248,7 +251,7 @@ private fun ProfileMenu(model: AppModel) {
                 MenuItem("Profile") { model.push(Screen.Profile) },
                 null,
                 MenuItem(if (model.busy) "Refreshing…" else "Refresh library") { model.loadLibrary() },
-                MenuItem(if (potato) "Potato mode: on" else "Potato mode: off", model::togglePotato),
+                MenuItem("Settings") { settings = true },
                 MenuItem("Change server", model::changeServer),
                 null,
                 if (model.profile != null) MenuItem("Switch profile", model::switchProfile) else null,
@@ -256,6 +259,43 @@ private fun ProfileMenu(model: AppModel) {
                 MenuItem("Quit") { (ctx as? Activity)?.finish() },
             ).let { l -> l.filterIndexed { i, it -> it != null || (i > 0 && l[i - 1] != null) } },
         )
+    }
+    if (settings) Settings(model) { settings = false }
+}
+
+/** The profile menu's Settings. */
+@Composable
+private fun Settings(model: AppModel, onClose: () -> Unit) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    Modal(560.dp, onClose, footer = { TvButton("Close", onClose) }) {
+        Column(Modifier.padding(horizontal = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Settings", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = TEXT)
+            Button(
+                onClick = model::togglePotato,
+                modifier = Modifier.fillMaxWidth().focusRequester(first),
+                shape = ButtonDefaults.shape(RoundedCornerShape(4.dp)),
+                // as wide as the box: no room to grow
+                scale = ButtonDefaults.scale(focusedScale = 1f),
+                contentPadding = PaddingValues(12.dp),
+                colors = ButtonDefaults.colors(
+                    containerColor = Color.Transparent, contentColor = TEXT,
+                    focusedContainerColor = Color.White, focusedContentColor = INK,
+                ),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Potato mode", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text("Plainer and lighter, for TVs that struggle.", fontSize = 14.sp)
+                }
+                Switch(
+                    checked = potato, onCheckedChange = null,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White, checkedTrackColor = ACCENT,
+                        uncheckedThumbColor = Color.White, uncheckedTrackColor = LINE_HI, uncheckedBorderColor = LINE_HI,
+                    ),
+                )
+            }
+        }
     }
 }
 

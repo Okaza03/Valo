@@ -6,6 +6,7 @@ import { h, ago, art, button, card, colorFor, fmtRuntime, panel, personCard, rou
 import { Page, posterGrid, posterRow, segmented } from "../ui.js";
 import { cardRow, cardHeight } from "../rows.js";
 import { isWatched, fraction } from "../model.js";
+import { prefs } from "../store.js";
 import { personIn, span, top, watchStats } from "../info.js";
 
 const plural = (n, what) => n + " " + what + (n === 1 ? "" : "s");
@@ -43,7 +44,7 @@ export function personScreen(model, s) {
     const p = personIn(model.library, name);
     const media = u => model.client.media(u);
     const known = p.movies.concat(p.shows).sort((a, b) => (b.item.score || 0) - (a.item.score || 0))[0];
-    const bd = p.titles.filter(i => i.backdrop).sort((a, b) => (b.year || 0) - (a.year || 0))[0];
+    const bd = !prefs.potato && p.titles.filter(i => i.backdrop).sort((a, b) => (b.year || 0) - (a.year || 0))[0];
     const scores = p.titles.map(i => i.score).filter(x => x != null);
     const rows = [["Roles", p.roles.join(", ")], ["Movies", p.movies.length], ["TV shows", p.shows.length], ["Directed", p.directed.length],
       ["Created", p.created.length], ["Years", span(p.titles)], ["Genres", top([].concat.apply([], p.titles.map(i => i.genres)), 4).map(x => x[0]).join(", ")],
