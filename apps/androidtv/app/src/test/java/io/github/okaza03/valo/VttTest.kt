@@ -15,5 +15,11 @@ class VttTest {
     }
 
     @Test
+    fun startsPartWayIn() = assertEquals(
+        "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nSpanning\n\n00:00:05.000 --> 00:00:06.000\nLater\n\n",
+        vtt(listOf(VttCue(1_000, 10_000, "Gone"), VttCue(9_000, 11_000, "Spanning"), VttCue(15_000, 16_000, "Later")), fromMs = 10_000),
+    )
+
+    @Test
     fun noCuesIsStillAFile() = assertEquals("WEBVTT\n\n", vtt(emptyList()))
 }

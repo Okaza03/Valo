@@ -22,11 +22,15 @@ data class VttCue(val startMs: Long, val endMs: Long, val text: String)
 /** "01:02:03.004" */
 private fun vttTime(ms: Long) = "%02d:%02d:%02d.%03d".format(ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
 
-/** A WebVTT file. A blank line would end a cue, so they're taken out of the text. */
-fun vtt(cues: List<VttCue>): String = buildString {
+/**
+ * A WebVTT file for a video that starts `fromMs` into the film. A blank line
+ * would end a cue, so they're taken out of the text.
+ */
+fun vtt(cues: List<VttCue>, fromMs: Long = 0): String = buildString {
     append("WEBVTT\n\n")
     for (c in cues) {
-        append(vttTime(c.startMs)).append(" --> ").append(vttTime(c.endMs)).append('\n')
+        if (c.endMs <= fromMs) continue
+        append(vttTime((c.startMs - fromMs).coerceAtLeast(0))).append(" --> ").append(vttTime(c.endMs - fromMs)).append('\n')
         append(c.text.replace(Regex("\n\\s*\n"), "\n")).append("\n\n")
     }
 }
@@ -38,7 +42,7 @@ class SubTrack(private val subtitle: androidx.media3.extractor.text.Subtitle) {
     fun at(ms: Long): List<Cue> = subtitle.getCues(ms * 1000)
 
     /** The whole file as WebVTT, the only kind a Chromecast shows. */
-    fun toVtt(): String {
+    fun toVtt(fromMs: Long = 0): String {
         val n = subtitle.eventTimeCount
         val cues = (0 until n).mapNotNull { i ->
             val start = subtitle.getEventTime(i)
@@ -46,7 +50,7 @@ class SubTrack(private val subtitle: androidx.media3.extractor.text.Subtitle) {
             val text = subtitle.getCues(start).mapNotNull { it.text?.toString() }.joinToString("\n").trim()
             if (text.isEmpty()) null else VttCue(start / 1000, end / 1000, text)
         }
-        return vtt(cues)
+        return vtt(cues, fromMs)
     }
 
     companion object {

@@ -243,10 +243,13 @@ fun grown(scale: Float) = if (potato) 1f else scale
 
 /*
  * How focus shows on every button: it turns white with dark text, grows a
- * little and glows, so it stands out from a selected (white) one. No outlines.
+ * little and glows, so it stands out from a selected (white) one. No outlines,
+ * except in potato mode, where nothing grows or glows.
  */
 @Composable
 fun focusScale() = ButtonDefaults.scale(focusedScale = grown(1.08f))
+
+fun focusRing(corner: Dp) = if (potato) Border(BorderStroke(3.dp, ACCENT), shape = RoundedCornerShape(corner)) else Border.None
 
 @Composable
 fun focusGlow() = if (potato) ButtonDefaults.glow() else ButtonDefaults.glow(focusedGlow = Glow(Color.White.copy(alpha = 0.55f), 10.dp))
@@ -283,7 +286,7 @@ fun TvButton(
         ),
         border = ButtonDefaults.border(
             border = if (white) Border.None else Border(BorderStroke(1.dp, LINE_HI), shape = RoundedCornerShape(2.dp)),
-            focusedBorder = Border.None,
+            focusedBorder = focusRing(2.dp),
         ),
     ) {
         Text(
@@ -335,6 +338,7 @@ fun Tab(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier
             focusedContainerColor = Color.White,
             focusedContentColor = INK,
         ),
+        border = ButtonDefaults.border(focusedBorder = focusRing(1.dp)),
     ) {
         TabLabel(text, count)
     }
@@ -377,6 +381,7 @@ fun <T> Segmented(value: T, items: List<Triple<T, String, Int?>>, onPick: (T) ->
                     focusedContainerColor = Color.White,
                     focusedContentColor = INK,
                 ),
+                border = ButtonDefaults.border(focusedBorder = focusRing(0.dp)),
             ) {
                 TabLabel(label, count)
             }

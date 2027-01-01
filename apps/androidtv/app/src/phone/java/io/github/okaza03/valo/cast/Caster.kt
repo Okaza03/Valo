@@ -37,6 +37,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -47,9 +48,15 @@ private const val SAVE_EVERY_MS = 5_000L
 /** The TV lost the connection, which says nothing about the file (MediaError.DetailedErrorCode). */
 private const val MEDIA_NETWORK = 103
 private const val SKIP_WAIT_MS = 500L
+/** Subtitles wait this long to hear where a converted video really starts. */
+private const val START_WAIT_S = 15L
 
 /** What's on the TV. */
-data class Casting(val itemId: String, val episodeId: String?, val title: String, val sub: String?, val art: String?) {
+data class Casting(
+    val itemId: String, val episodeId: String?, val title: String, val sub: String?, val art: String?,
+    /** Who started it: it stays their progress when the phone moves to another profile. */
+    val viewer: String,
+) {
     val key get() = episodeId ?: itemId
 }
 
@@ -100,7 +107,7 @@ class Caster(private val app: Application, private val model: AppModel) {
     private var failed = false
     private var errorCode: Int? = null
     /** How the title on the TV was started, to start it again another way. */
-    private class Start(val url: String, val auth: String?, var toH264: Boolean, val codec: String?, val meta: MediaMetadata, val tracks: List<MediaTrack>, val active: LongArray, val base: String, val durationMs: Long) {
+    private class Start(val url: String, val auth: String?, var toH264: Boolean, val codec: String?, val meta: MediaMetadata, /** The subtitles, for a video starting that far into the film. */ val tracks: (() -> Long) -> List<MediaTrack>, var active: LongArray, val base: String, val durationMs: Long) {
         /** Kept between seeks, so its index isn't fetched each time. */
         var file: ServerFile? = null
     }
@@ -278,19 +285,19 @@ class Caster(private val app: Application, private val model: AppModel) {
     private fun save() {
         val n = now ?: return
         val dur = durationMs.takeIf { it > 0 } ?: return
-        model.save(n.key, positionMs / 1000.0, dur / 1000.0)
+        model.save(n.key, positionMs / 1000.0, dur / 1000.0, n.viewer)
     }
 
     private fun finished() {
         val n = now ?: return
         if (ended == n.key) return
         ended = n.key
-        durationMs.takeIf { it > 0 }?.let { model.save(n.key, it / 1000.0, it / 1000.0) }
+        durationMs.takeIf { it > 0 }?.let { model.save(n.key, it / 1000.0, it / 1000.0, n.viewer) }
         val on = (model.screen as? Screen.Player)?.let { (it.episodeId ?: it.itemId) == n.key } == true
         val item = model.library?.find(n.itemId)
         val next = n.episodeId?.let { id -> item?.let { model.episodeAfter(it, id) } }
         if (item != null && next != null) {
-            play(item, next.id, fromStart = true)
+            play(item, next.id, fromStart = true, n.viewer)
             if (on) model.swap(Screen.Player(item.id, next.id))
         } else {
             now = null
@@ -303,8 +310,8 @@ class Caster(private val app: Application, private val model: AppModel) {
         runCatching { s.castDevice?.let { if (it.hasIPv4Address()) it.ipAddress else it.inetAddress } }.getOrNull()
 
     /** The subtitles as tracks, each made into WebVTT when the TV first asks for it. */
-    private fun subtitleTracks(subs: List<Subtitle>, c: Client, base: String): List<MediaTrack> = subs.mapIndexed { i, sub ->
-        val path = proxy.add("text/vtt; charset=utf-8") { SubTrack.load(c, sub).toVtt().toByteArray() }
+    private fun subtitleTracks(subs: List<Pair<Subtitle, Lazy<SubTrack>>>, base: String, fromMs: () -> Long): List<MediaTrack> = subs.mapIndexed { i, (sub, file) ->
+        val path = proxy.add("text/vtt; charset=utf-8") { file.value.toVtt(fromMs()).toByteArray() }
         MediaTrack.Builder(i + 1L, MediaTrack.TYPE_TEXT)
             .setName(subLabel(sub))
             .setSubtype(MediaTrack.SUBTYPE_SUBTITLES)
@@ -315,7 +322,7 @@ class Caster(private val app: Application, private val model: AppModel) {
     }
 
     /** Start a title on the TV. `fromStart` ignores the resume point. */
-    fun play(item: Item, episodeId: String?, fromStart: Boolean) {
+    fun play(item: Item, episodeId: String?, fromStart: Boolean, viewer: String = model.viewer) {
         val s = session ?: return
         val c = model.client ?: return
         val episode = episodeId?.let { id -> item.episodes.find { it.id == id } }
@@ -337,7 +344,7 @@ class Caster(private val app: Application, private val model: AppModel) {
         positionMs = 0
         durationMs = 0
         tracks = emptyList()
-        now = Casting(item.id, episode?.id, item.title, sub, art)
+        now = Casting(item.id, episode?.id, item.title, sub, art, viewer)
         val start = if (fromStart) 0.0 else model.entry(key)?.takeIf { it.inProgress }?.pos ?: 0.0
         startMs = (start * 1000).toLong()
         started = null
@@ -367,7 +374,8 @@ class Caster(private val app: Application, private val model: AppModel) {
             CastService.show(app)
             val base = "http://$ip:${proxy.port}"
             val subs = files + addons
-            val media = subtitleTracks(subs, c, base)
+            val loaded = subs.map { it to lazy { SubTrack.load(c, it) } }
+            val media = subtitleTracks(loaded, base) { 0 }
             val meta = MediaMetadata(if (episode != null) MediaMetadata.MEDIA_TYPE_TV_SHOW else MediaMetadata.MEDIA_TYPE_MOVIE).apply {
                 putString(MediaMetadata.KEY_TITLE, item.title)
                 sub?.let { putString(MediaMetadata.KEY_SUBTITLE, it) }
@@ -385,7 +393,7 @@ class Caster(private val app: Application, private val model: AppModel) {
             val active = if (on >= 0) longArrayOf(on + 1L) else longArrayOf()
             val known = ((episode?.duration ?: item.duration ?: 0.0) * 1000).toLong()
             val toH264 = needsH264(file?.videoCodec, s.castDevice?.modelName) || s.castDevice?.deviceId in onlyH264 && file?.videoCodec?.let(::isH264) == false
-            started = Start(url, c.authFor(url), toH264, file?.videoCodec, meta, media, active, base, known)
+            started = Start(url, c.authFor(url), toH264, file?.videoCodec, meta, { subtitleTracks(loaded, base, it) }, active, base, known)
             val req = MediaLoadRequestData.Builder()
                 .setMediaInfo(info)
                 .setAutoplay(true)
@@ -410,8 +418,12 @@ class Caster(private val app: Application, private val model: AppModel) {
         errorCode = null
         proxy.restartDelivery()
         val fromUs = ms * 1000
+        val start = CompletableFuture<Long>()
         val path = proxy.addLive("video/mp4") { out ->
-            writeStereo(file, fromUs, out, st.toH264) { base -> offsetMs = base / 1000 }
+            writeStereo(file, fromUs, out, st.toH264) { base ->
+                offsetMs = base / 1000
+                start.complete(base / 1000)
+            }
         }
         // what it sees as the start: seeking is a new stream, not a jump in this one
         offsetMs = ms
@@ -420,7 +432,8 @@ class Caster(private val app: Application, private val model: AppModel) {
             .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
             .setContentType("video/mp4")
             .setMetadata(st.meta)
-            .setMediaTracks(st.tracks)
+            // its clock starts at zero, so the subtitles' has to as well
+            .setMediaTracks(st.tracks { runCatching { start.get(START_WAIT_S, TimeUnit.SECONDS) }.getOrDefault(ms) })
             .build()
         val req = MediaLoadRequestData.Builder().setMediaInfo(info).setAutoplay(true)
             .apply { if (st.active.isNotEmpty()) setActiveTrackIds(st.active) }
@@ -452,6 +465,7 @@ class Caster(private val app: Application, private val model: AppModel) {
     /** The subtitles to show; null: none. */
     fun pickTrack(id: Long?) {
         activeTrack = id
+        started?.active = if (id == null) longArrayOf() else longArrayOf(id)
         client?.setActiveMediaTracks(if (id == null) longArrayOf() else longArrayOf(id))
     }
 

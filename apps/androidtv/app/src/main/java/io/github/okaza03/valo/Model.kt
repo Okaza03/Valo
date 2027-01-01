@@ -229,7 +229,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Returns false when there's nothing to go back to. */
     fun back(): Boolean {
         // Back first clears a search, like Escape on the desktop
-        if (query.isNotEmpty() && (screen == Screen.Home || screen is Screen.Grid)) {
+        if (query.isNotEmpty() && (screen == Screen.Home || screen is Screen.Grid || screen == Screen.Streaming)) {
             query = ""
             return true
         }
@@ -743,8 +743,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         return progress.get(prefix() + id)
     }
 
-    fun save(id: String, pos: Double, dur: Double) {
-        progress.set(prefix() + id, pos, dur)
+    /** Whose progress [save] is writing: a title on the TV keeps its own when the profile changes. */
+    val viewer get() = prefix()
+
+    fun save(id: String, pos: Double, dur: Double, viewer: String = prefix()) {
+        progress.set(viewer + id, pos, dur)
         progress.flush()
     }
 
