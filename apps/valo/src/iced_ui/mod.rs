@@ -602,6 +602,13 @@ impl App {
                         }
                         _ => Task::none(),
                     }
+                } else if key == Key::Named(Named::Tab) && !dialog {
+                    // sign-in, setup and the profile forms
+                    if mods.shift() {
+                        operation::focus_previous()
+                    } else {
+                        operation::focus_next()
+                    }
                 } else {
                     Task::none()
                 }

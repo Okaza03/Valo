@@ -169,6 +169,13 @@ impl State {
         (self.name.clone(), self.members.clone()) != self.saved
     }
 
+    /// The server took `draft` for collection `id` (empty: a new one).
+    pub fn saved(&mut self, id: &str, draft: (String, Vec<String>)) {
+        if self.selected.as_deref() == Some(id) {
+            self.saved = draft;
+        }
+    }
+
     fn open(&mut self, c: Option<&Collection>) {
         self.confirm_delete = false;
         self.loose = false;
@@ -327,14 +334,15 @@ impl State {
                 let id = self.selected.clone()?;
                 let name = self.name.trim().to_owned();
                 let body = save_body(&name, &self.members);
-                let id = (!id.is_empty()).then_some(id);
-                self.saved = (self.name.clone(), self.members.clone());
+                let draft = (self.name.clone(), self.members.clone());
                 return Some(Box::new(move |c: &Client| {
-                    c.admin_save_collection(id.as_deref(), &body)?;
-                    let verb = if id.is_some() { "Saved" } else { "Created" };
+                    let known = (!id.is_empty()).then_some(id.as_str());
+                    c.admin_save_collection(known, &body)?;
+                    let verb = if known.is_some() { "Saved" } else { "Created" };
                     Ok(Done {
                         msg: format!("{verb} {name}."),
                         library: true,
+                        collection: Some((id, draft)),
                         ..Default::default()
                     })
                 }));

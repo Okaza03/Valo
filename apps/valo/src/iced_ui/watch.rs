@@ -22,6 +22,7 @@ use super::icon::{self, Icon};
 use super::seekbar::{self, SeekBar};
 use super::style::{self, black, gray, white, BOLD, SANS};
 use super::video::{self, Video};
+use super::widgets::primary;
 use super::Job;
 use crate::addons;
 use crate::api::SubtitleTrack;
@@ -102,6 +103,8 @@ pub enum Msg {
     InfoAction(usize, usize, text_editor::Action),
     /// Copy all: everything in the Info panel onto the clipboard.
     InfoCopyAll,
+    /// Open what couldn't be played again, from where it stopped.
+    Retry,
     /// Watch Credits: stop the countdown and hide Next Episode.
     KeepWatching,
 }
@@ -517,6 +520,11 @@ impl Watch {
                     p.seek(t);
                 }
             }
+            Msg::Retry => {
+                if let Some(i) = self.current {
+                    self.open_index(i, env);
+                }
+            }
             Msg::KeepWatching => {
                 self.credits_kept = true;
                 self.auto_next = None;
@@ -607,6 +615,7 @@ impl Watch {
             (Key::Named(Named::ArrowLeft), _) => self.skip(-step),
             (Key::Named(Named::ArrowUp), _) => {
                 env.cfg.volume = (env.cfg.volume + 0.05).min(1.0);
+                *env.muted = false; // like the slider
                 self.vol_key = Some(Instant::now());
             }
             (Key::Named(Named::ArrowDown), _) => {
@@ -730,6 +739,19 @@ impl Watch {
                 }));
             }
             finished = p.finished() && !p.paused;
+        }
+        // broken off: the place is kept, and nothing else starts by itself
+        if self.player.as_ref().is_some_and(Player::lost) {
+            self.save_progress(env.progress);
+            if let (Some(i), Some(p)) = (self.current, self.player.take()) {
+                let item = &mut self.items[i];
+                item.start = p.clock();
+                self.status = match item.source {
+                    Source::Url { .. } => "The connection to the server was lost.".into(),
+                    Source::File(_) => "The rest of this file can't be read.".into(),
+                };
+                self.frame = None;
+            }
         }
         // Next Episode counts down while it shows (and playback runs), then plays it
         match self.popup(env.cfg.autoplay_next) {
@@ -883,9 +905,7 @@ impl Watch {
                 }
             }
         } else if !self.status.is_empty() {
-            layers.push(centered(
-                text(self.status.clone()).size(18).color(style::ERROR()),
-            ));
+            // drawn below, over the area that takes clicks on the video
         } else if self.opening.is_some() || self.player.is_some() {
             let name = self
                 .current
@@ -915,6 +935,17 @@ impl Watch {
                 .on_double_click(Msg::VideoDouble)
                 .into(),
         );
+
+        if self.frame.is_none() && !self.status.is_empty() {
+            layers.push(centered(
+                column![
+                    text(self.status.clone()).size(18).color(style::ERROR()),
+                    container(primary("Try again", Some(Msg::Retry))).width(160),
+                ]
+                .spacing(18)
+                .align_x(Horizontal::Center),
+            ));
+        }
 
         // the new timing, for a moment after Z / X
         if self

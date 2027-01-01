@@ -199,8 +199,8 @@ impl Library {
         self.banner_marks(&mut layers, at, w, h, h - 26.0);
         mouse_area(stack(layers).width(w).height(h))
             .on_press(Msg::Open(item.id.clone()))
-            .on_enter(Msg::RowOver(Some("hero".to_owned())))
-            .on_exit(Msg::RowOver(None))
+            .on_enter(Msg::RowOver("hero".to_owned(), true))
+            .on_exit(Msg::RowOver("hero".to_owned(), false))
             .interaction(iced::mouse::Interaction::Pointer)
             .into()
     }
@@ -353,8 +353,8 @@ impl Library {
         strip = strip.push(
             mouse_area(banner)
                 .on_press(Msg::Open(item.id.clone()))
-                .on_enter(Msg::RowOver(Some("hero".to_owned())))
-                .on_exit(Msg::RowOver(None))
+                .on_enter(Msg::RowOver("hero".to_owned(), true))
+                .on_exit(Msg::RowOver("hero".to_owned(), false))
                 .interaction(iced::mouse::Interaction::Pointer),
         );
         if n > 1 && peek > 0.0 {
@@ -452,8 +452,8 @@ impl Library {
             strip = strip.push(crate::iced_ui::chrome::tip_below(
                 mouse_area(tile)
                     .on_press(Msg::Open(item.id.clone()))
-                    .on_enter(Msg::Hover(Some(key)))
-                    .on_exit(Msg::Hover(None))
+                    .on_enter(Msg::Hover(key.clone(), true))
+                    .on_exit(Msg::Hover(key, false))
                     .interaction(iced::mouse::Interaction::Pointer),
                 &item.title,
             ));
@@ -520,8 +520,8 @@ impl Library {
             r = r.push(
                 mouse_area(crate::iced_ui::grow::grow(tile, grow))
                     .on_press(Msg::GenreTile(g, movies))
-                    .on_enter(Msg::Hover(Some(key)))
-                    .on_exit(Msg::Hover(None))
+                    .on_enter(Msg::Hover(key.clone(), true))
+                    .on_exit(Msg::Hover(key, false))
                     .interaction(iced::mouse::Interaction::Pointer),
             );
         }

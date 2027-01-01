@@ -178,6 +178,7 @@ impl State {
         self.item = Some(i.clone());
         self.base = Form::from_item(i);
         self.set_form(self.base.clone());
+        self.fetching = None; // a lookup for the title before must not land here
         self.fetch_note = None;
         self.error = None;
         self.search.clear();

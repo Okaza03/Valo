@@ -153,14 +153,14 @@ pub enum Msg {
     Hide(String),
     /// Add an item to My list, or take it off.
     Bookmark(String),
-    /// The pointer is over this card (its row and id), or none.
-    Hover(Option<String>),
+    /// The pointer came over this card (its row and id), or left it.
+    Hover(String, bool),
     /// Scroll a row (by its scrollable id) sideways by this much.
     Page(String, f32),
     /// A row was scrolled to this offset.
     Scrolled(String, f32),
-    /// The pointer is over this row (its key), or none.
-    RowOver(Option<String>),
+    /// The pointer came over this row (its key), or left it.
+    RowOver(String, bool),
     /// Open a card's "⋮" menu (by its key), or close it.
     CardMenu(Option<String>),
     Search(String),
@@ -221,7 +221,10 @@ pub struct Library {
     profile: Option<api::Profile>,
     lib: Option<Arc<api::Library>>,
     loading: Option<Job<Result<api::Library>>>,
+    /// The last load, also one that failed: when the next is due.
     loaded_at: Option<Instant>,
+    /// The last load that worked, for the status line.
+    updated_at: Option<Instant>,
     error: Option<String>,
     missing: Option<Missing>,
     copied: bool,
@@ -300,6 +303,7 @@ impl Library {
             lib: None,
             loading: None,
             loaded_at: None,
+            updated_at: None,
             error: None,
             missing: None,
             copied: false,
@@ -555,8 +559,10 @@ impl Library {
                     if self.lib.is_none() {
                         images.set_client(Some(self.client.clone()));
                     }
+                    images.retry_failed();
                     self.lib = Some(Arc::new(lib));
                     self.loaded_at = Some(Instant::now());
+                    self.updated_at = self.loaded_at;
                 }
                 Err(e) if e.downcast_ref::<Unauthorized>().is_some() => {
                     return Out::Act(Action::NeedLogin(self.client.clone()));
@@ -708,12 +714,12 @@ impl Library {
                 let key = self.key(&id);
                 self.watchlist.toggle(&key);
             }
-            Msg::Hover(k) => self.hovered = k,
+            Msg::Hover(k, over) => hover(&mut self.hovered, k, over),
             Msg::Page(id, dx) => return Out::ScrollBy(id, dx),
             Msg::Scrolled(id, x) => {
                 self.row_offsets.insert(id, x);
             }
-            Msg::RowOver(k) => self.row_over = k,
+            Msg::RowOver(k, over) => hover(&mut self.row_over, k, over),
             Msg::CardMenu(k) => self.card_menu = k,
             Msg::Search(s) => {
                 let was = self.search.trim().is_empty();
@@ -1007,11 +1013,15 @@ impl Library {
         let when = if self.loading.is_some() {
             "Loading library…".to_owned()
         } else {
-            match self.loaded_at.map(|t| t.elapsed().as_secs() / 60) {
+            let updated = match self.updated_at.map(|t| t.elapsed().as_secs() / 60) {
                 Some(0) => "Library updated just now".to_owned(),
                 Some(1) => "Library updated 1 min ago".to_owned(),
                 Some(m) => format!("Library updated {m} min ago"),
                 None => "Library not loaded".to_owned(),
+            };
+            match &self.error {
+                Some(_) if self.lib.is_some() => format!("Couldn't refresh  |  {updated}"),
+                _ => updated,
             }
         };
         let right = match &self.lib {
@@ -1629,6 +1639,16 @@ impl Library {
     }
 }
 
+/// The pointer came over or left `key`. Moving left along a row, the card
+/// entered reports before the one left does: that one mustn't clear it.
+fn hover(slot: &mut Option<String>, key: String, over: bool) {
+    if over {
+        *slot = Some(key);
+    } else if slot.as_ref() == Some(&key) {
+        *slot = None;
+    }
+}
+
 /// How long the app has run, for spinners.
 fn spin_secs() -> f32 {
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
@@ -1782,5 +1802,22 @@ pub(super) fn scroll_style(_: &iced::Theme, s: scrollable::Status) -> scrollable
             shadow: iced::Shadow::default(),
             icon: Color::WHITE,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hover;
+
+    #[test]
+    fn leaving_a_card_keeps_the_next_ones_hover() {
+        let mut at = None;
+        hover(&mut at, "b".into(), true);
+        // moving left: "a" is entered before "b" is left
+        hover(&mut at, "a".into(), true);
+        hover(&mut at, "b".into(), false);
+        assert_eq!(at.as_deref(), Some("a"));
+        hover(&mut at, "a".into(), false);
+        assert_eq!(at, None);
     }
 }

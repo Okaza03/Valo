@@ -18,7 +18,7 @@ use crate::iced_ui::chrome::tip_below;
 use crate::iced_ui::icon::{self, Icon};
 use crate::iced_ui::images::Variant;
 use crate::iced_ui::spaced::mono;
-use crate::iced_ui::style::{self, black, c, BLACK, BOLD};
+use crate::iced_ui::style::{self, black, c, white, BLACK, BOLD};
 use crate::iced_ui::Job;
 use crate::ui::browse::details::{
     all_episodes, bitrate, bytes, date_long, date_short, file_name, merge, minutes, money,
@@ -336,6 +336,14 @@ pub(super) fn backdrop<'a>(
 ) -> Element<'a, Msg> {
     let bg = style::BG();
     let clear = Color { a: 0.0, ..bg };
+    // the light theme's dark words need the artwork faded to light, not to dark
+    let veil = move |a: u8| {
+        if theme::pal().light {
+            bg.scale_alpha(f32::from(a) / 255.0)
+        } else {
+            black(a)
+        }
+    };
     let mut layers: Vec<Element<'a, Msg>> = vec![container(space())
         .width(w)
         .height(h)
@@ -351,7 +359,7 @@ pub(super) fn backdrop<'a>(
                 .width(w)
                 .height(h)
                 .style(move |_| container::Style {
-                    background: Some(Background::Color(black(255 - dim))),
+                    background: Some(Background::Color(veil(255 - dim))),
                     ..container::Style::default()
                 })
                 .into(),
@@ -371,7 +379,7 @@ pub(super) fn backdrop<'a>(
         container(space())
             .width(w * 0.5)
             .height(h)
-            .style(|_| fill_gradient(std::f32::consts::FRAC_PI_2, black(110), Color::TRANSPARENT))
+            .style(move |_| fill_gradient(std::f32::consts::FRAC_PI_2, veil(110), veil(0)))
             .into(),
     );
     layers.push(
@@ -575,8 +583,8 @@ pub(super) fn hover_area<'a>(
 ) -> Element<'a, Msg> {
     mouse_area(content)
         .on_press(msg)
-        .on_enter(Msg::Hover(Some(key)))
-        .on_exit(Msg::Hover(None))
+        .on_enter(Msg::Hover(key.clone(), true))
+        .on_exit(Msg::Hover(key, false))
         .interaction(iced::mouse::Interaction::Pointer)
         .into()
 }
@@ -824,10 +832,10 @@ impl Library {
         let mut words = column![text(item.title.clone())
             .font(BOLD)
             .size(14)
-            .color(style::TEXT())]
+            .color(Color::WHITE)]
         .spacing(4);
         if let Some(y) = item.year {
-            words = words.push(text(y.to_string()).size(11.5).color(style::MUTED()));
+            words = words.push(text(y.to_string()).size(11.5).color(white(170)));
         }
         let mut layers =
             vec![
@@ -1154,7 +1162,7 @@ impl Library {
         let mut words = column![text(item.title.clone())
             .font(BOLD)
             .size(24)
-            .color(style::TEXT())]
+            .color(Color::WHITE)]
         .spacing(8);
         if let Some(y) = item.year {
             words = words.push(text(y.to_string()).font(BOLD).size(14).color(gold));
@@ -1554,7 +1562,7 @@ impl Library {
         let open = Msg::Nav(View::Episode(series.id.clone(), ep.id.clone()));
         if lit {
             layers.push(outline(w, h, 6.0));
-            let play = button(container(icon::icon(Icon::Play, style::TEXT(), 24.0)).center(56))
+            let play = button(container(icon::icon(Icon::Play, Color::WHITE, 24.0)).center(56))
                 .width(56)
                 .height(56)
                 .padding(0)

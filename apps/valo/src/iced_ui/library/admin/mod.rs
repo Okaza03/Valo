@@ -217,6 +217,8 @@ pub struct Done {
     pub forget: Vec<String>,
     /// Only part of it worked: `msg` says what's left, shown in red.
     pub partial: bool,
+    /// The collection this saved: its id (empty: a new one), name and titles.
+    pub collection: Option<(String, (String, Vec<String>))>,
 }
 
 impl Done {
@@ -433,6 +435,9 @@ impl State {
                 Ok(done) => {
                     self.notice_docs = false;
                     self.notice = Some((done.msg, !done.partial));
+                    if let Some((id, draft)) = done.collection {
+                        self.collections.saved(&id, draft);
+                    }
                     self.refresh();
                     asks.reload_library |= done.library;
                     asks.reload_layout |= done.layout;
