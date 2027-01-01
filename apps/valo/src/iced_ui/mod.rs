@@ -15,6 +15,7 @@ mod images;
 mod library;
 mod login;
 mod loose;
+mod motion;
 mod profiles;
 mod seekbar;
 mod setup;
@@ -1172,7 +1173,7 @@ impl App {
         let framed = !self.maximized && !self.fullscreen;
         if self.watch.is_none() {
             let page = self.with_dialogs(self.screen());
-            return chrome::frame(page, self.size, framed);
+            return motion::glide(chrome::frame(page, self.size, framed)).into();
         }
         let content: Element<Message> = match &self.watch {
             Some(w) => w
@@ -1186,7 +1187,7 @@ impl App {
                 .map(Message::Watch),
             None => self.screen(),
         };
-        chrome::frame(content, self.size, framed)
+        motion::glide(chrome::frame(content, self.size, framed)).into()
     }
 
     /// `page` with the open dialog, the update notice and the splash over it.

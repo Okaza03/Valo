@@ -156,11 +156,7 @@ impl Library {
                 if skin == Skin::Apple { 58.0 } else { 52.0 },
             ))
             .push(space().height(8))
-            .push(
-                text(meta_line(item))
-                    .size(14)
-                    .color(style::TEXT().scale_alpha(0.75)),
-            );
+            .push(text(meta_line(item)).size(14).color(style::soft(0.75)));
         if !item.overview.is_empty() && skin != Skin::Apple {
             words = words
                 .push(space().height(10))

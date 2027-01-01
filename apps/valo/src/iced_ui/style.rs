@@ -54,6 +54,20 @@ pub fn BG() -> Color {
 pub fn TEXT() -> Color {
     c(theme::TEXT())
 }
+/// The text color at `a` strength. Dark see-through text comes out far lighter
+/// than light text does, so the light theme mixes a solid gray instead, never a pale one.
+pub fn soft(a: f32) -> Color {
+    let (t, bg) = (TEXT(), BG());
+    if !theme::pal().light {
+        return t.scale_alpha(a);
+    }
+    let a = a.max(0.8);
+    Color::from_rgb(
+        t.r * a + bg.r * (1.0 - a),
+        t.g * a + bg.g * (1.0 - a),
+        t.b * a + bg.b * (1.0 - a),
+    )
+}
 #[allow(non_snake_case)]
 pub fn MUTED() -> Color {
     c(theme::MUTED())

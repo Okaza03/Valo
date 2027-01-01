@@ -52,6 +52,8 @@ const CONTROLS_FADE: Duration = Duration::from_millis(180);
 const FLASH: Duration = Duration::from_millis(1200);
 /// With nothing to play for this long, the spinner shows.
 const STARVED_AFTER: Duration = Duration::from_millis(400);
+/// For this long: say that the server doesn't answer, and offer to start again.
+const LOST_AFTER: Duration = Duration::from_secs(8);
 /// A click on the video waits this long for a second one (a double click
 /// toggles fullscreen) before it plays or pauses.
 const DOUBLE_CLICK: Duration = Duration::from_millis(300);
@@ -195,11 +197,12 @@ pub struct Watch {
     subs_chosen: bool,
     /// Seconds the subtitles are shifted: negative shows them earlier.
     sub_delay: f64,
-    /// When the delay last changed, to show it for a moment.
     /// What a key just did ("+10 s"), over the picture for a moment.
     flash: Option<(String, Instant)>,
     /// The skips being added up in `flash`, in seconds.
     skipped: f64,
+    /// When the last open began.
+    opened: Instant,
     /// Playback has had nothing to play since then.
     starved: Option<Instant>,
     /// How much of the controls shows: they fade in and out.
@@ -264,6 +267,7 @@ impl Watch {
             sub_delay: 0.0,
             flash: None,
             skipped: 0.0,
+            opened: now,
             starved: None,
             fade: Cell::new(Ease::new(1.0, CONTROLS_FADE)),
             click_at: None,
@@ -406,6 +410,7 @@ impl Watch {
         }
         let (src, shared) = (item.source.clone(), env.audio.shared.clone());
         let hw = env.cfg.hardware_decoding;
+        self.opened = Instant::now();
         self.opening = Some((i, Job::spawn(move || Player::open(&src, shared, hw))));
     }
 
@@ -502,6 +507,19 @@ impl Watch {
         keyed || hovered
     }
 
+    /// Nothing has come from the server for a while, playing or opening.
+    fn unanswered(&self) -> bool {
+        let online = self
+            .current
+            .is_some_and(|i| matches!(self.items[i].source, Source::Url { .. }));
+        let since = if self.player.is_some() {
+            self.starved
+        } else {
+            self.opening.as_ref().map(|_| self.opened)
+        };
+        online && since.is_some_and(|t| t.elapsed() > LOST_AFTER)
+    }
+
     fn hide_ui(&self, fullscreen: bool) -> bool {
         let keyed = self.vol_key.is_some_and(|t| t.elapsed() < VOL_SHOW);
         let idle = Duration::from_millis(if fullscreen { 2500 } else { 3500 });
@@ -576,6 +594,10 @@ impl Watch {
             }
             Msg::Retry => {
                 if let Some(i) = self.current {
+                    // still waiting for the server: from where it stands
+                    if let Some(p) = &self.player {
+                        self.items[i].start = p.clock();
+                    }
                     self.open_index(i, env);
                 }
             }
@@ -989,8 +1011,8 @@ impl Watch {
             let t = self.started.elapsed().as_secs_f32();
             layers.push(centered(
                 column![
-                    icon::spinner(t, style::TEXT(), 40.0),
-                    text(name).size(16).color(style::MUTED()),
+                    icon::spinner(t, Color::WHITE, 40.0),
+                    text(name).size(16).color(gray(170)),
                 ]
                 .spacing(8)
                 .align_x(Horizontal::Center),
@@ -1026,6 +1048,35 @@ impl Watch {
         if self.frame.is_some() && self.starved.is_some_and(|t| t.elapsed() > STARVED_AFTER) {
             let t = self.started.elapsed().as_secs_f32();
             layers.push(centered(icon::spinner(t, Color::WHITE, 48.0)));
+        }
+        if self.unanswered() {
+            let mut col = column![
+                text("Can't reach the server").size(18).color(Color::WHITE),
+                text("Check your connection. Valo keeps trying, and carries on from here.")
+                    .size(14)
+                    .color(gray(200)),
+            ]
+            .spacing(8)
+            .align_x(Horizontal::Center);
+            // one that's still opening can't be started again before it gives up
+            if self.player.is_some() {
+                col = col
+                    .push(space().height(4))
+                    .push(container(primary("Try again", Some(Msg::Retry))).width(160));
+            }
+            layers.push(place(
+                rect.center_x(),
+                rect.y + rect.h / 2.0 + 48.0,
+                0.5,
+                0.0,
+                container(col)
+                    .padding([16, 24])
+                    .style(|_| container::Style {
+                        background: Some(Background::Color(black(230))),
+                        border: iced::border::rounded(8),
+                        ..container::Style::default()
+                    }),
+            ));
         }
 
         // what a key just did

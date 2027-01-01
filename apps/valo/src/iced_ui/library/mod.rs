@@ -32,6 +32,7 @@ use super::widgets;
 use super::{Job, Out};
 use crate::api::{self, Client, Item, Kind, Me, Missing, Mode, ServerLayout, Unauthorized};
 use crate::config::{Config, Entry, Hidden, Progress, Watchlist};
+use crate::iced_ui::motion;
 use crate::sync::ListSync;
 use crate::ui::browse::{featured, maker, makers, next_up, play_items, shorten, shuffled, sort_by};
 use crate::ui::theme;
@@ -1226,6 +1227,11 @@ impl Library {
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .style(scroll_style);
+            let page = motion::enter(
+                format!("{:?} {}", self.view, !self.search.trim().is_empty()),
+                Some(style::BG()),
+                page,
+            );
             let mut page: Element<Msg> = if admin {
                 row![
                     self.admin

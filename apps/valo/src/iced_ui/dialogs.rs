@@ -15,6 +15,7 @@ use iced::{
 };
 
 use super::icon::{self, Icon};
+use super::motion;
 use super::spaced::mono;
 use super::style::{self, c, BOLD};
 use super::widgets::{self, Kind};
@@ -181,7 +182,7 @@ pub fn modal<'a, M: Clone + 'a>(
                 })
         )
         .on_press(close),
-        container(mouse_area(panel)).center(Length::Fill),
+        container(motion::enter(String::new(), None, mouse_area(panel))).center(Length::Fill),
     ]
     .into()
 }
@@ -578,7 +579,6 @@ fn swatch<'a>(pic: Pic, pal: Palette, name: &str, selected: bool, msg: Msg) -> E
         .width(108),
     )
     .padding(0)
-    .height(94)
     .style(|_, _| button::Style::default())
     .on_press(msg)
     .into()

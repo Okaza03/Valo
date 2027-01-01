@@ -520,7 +520,7 @@ pub fn card_at<'a>(
                 .color(if hovered {
                     style::TEXT()
                 } else {
-                    style::TEXT().scale_alpha(0.85)
+                    style::soft(0.85)
                 })
                 .wrapping(text::Wrapping::None)];
             if let Some(s) = &c.sub {

@@ -21,7 +21,7 @@ use super::super::images::{Cache, Variant};
 use super::super::style;
 
 /// How long loaded art takes to fade in, and one banner to become the next.
-const FADE: Duration = Duration::from_millis(220);
+const FADE: Duration = Duration::from_millis(400);
 const CROSS: Duration = Duration::from_millis(600);
 
 pub struct Art {

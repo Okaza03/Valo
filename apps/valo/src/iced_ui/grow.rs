@@ -14,7 +14,7 @@ use iced::{mouse, window, Element, Event, Length, Rectangle, Size, Transformatio
 
 use super::ease::Ease;
 
-const TAKES: Duration = Duration::from_millis(160);
+const TAKES: Duration = Duration::from_millis(220);
 
 pub struct Grow<'a, Message, Theme, Renderer> {
     content: Element<'a, Message, Theme, Renderer>,

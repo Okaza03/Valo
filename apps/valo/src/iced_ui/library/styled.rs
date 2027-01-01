@@ -113,7 +113,7 @@ impl Library {
             container(link(
                 "Back",
                 13.0,
-                style::TEXT().scale_alpha(0.85),
+                style::soft(0.85),
                 Some((Icon::ChevronLeft, false)),
                 Msg::Back,
             ))
@@ -159,7 +159,7 @@ impl Library {
             }
         }
         for b in bits {
-            facts = facts.push(text(b).size(15).color(style::TEXT().scale_alpha(0.85)));
+            facts = facts.push(text(b).size(15).color(style::soft(0.85)));
         }
         if let Some(r) = &item.rating {
             facts = facts.push(tag(r));
@@ -207,7 +207,7 @@ impl Library {
             words = words.push(gap(18.0)).push(clamp_text(
                 &item.overview,
                 16.0,
-                style::TEXT().scale_alpha(0.9),
+                style::soft(0.9),
                 if split { 5 } else { 3 },
                 tw,
             ));
