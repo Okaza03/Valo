@@ -59,9 +59,10 @@ import io.github.okaza03.valo.Screen
 fun RemoteScreen(model: AppModel, lib: Library, item: Item) {
     val d = model.discover
     val first = remember { FocusRequester() }
+    val place = rememberPlace()
     LaunchedEffect(item.id) {
         d.wantItem(item)
-        first.focusSoon()
+        place.land(first)
     }
     var season by rememberSaveable(item.id) { mutableIntStateOf(-1) }
     // the first real season, not the specials
@@ -82,6 +83,7 @@ fun RemoteScreen(model: AppModel, lib: Library, item: Item) {
             item {
                 // the TV scrolls a focused button a third of the way down, which would cut the title off
                 Column(Modifier.padding(horizontal = EDGE).fillMaxWidth(0.6f).onFocusChanged {
+                    if (it.hasFocus) place.clear()
                     if (it.hasFocus) scope.launch {
                         delay(20)
                         list.animateScrollToItem(0)
@@ -89,7 +91,7 @@ fun RemoteScreen(model: AppModel, lib: Library, item: Item) {
                 }) {
                     MonoText(
                         (listOf(if (item.kind == Kind.Movie) "Movie" else "Series") + item.genres.take(3)).joinToString("  ·  "),
-                        12.sp, TEXT.copy(alpha = 0.65f),
+                        13.sp, TEXT.copy(alpha = 0.65f),
                     )
                     Spacer(Modifier.height(10.dp))
                     if (item.logo != null) {
@@ -129,7 +131,7 @@ fun RemoteScreen(model: AppModel, lib: Library, item: Item) {
                         RowTitle("Top billed")
                         LazyRow(contentPadding = PaddingValues(horizontal = EDGE), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             items(item.cast.distinctBy { it.name }.take(15), key = { it.name }) { c ->
-                                PersonCard(c.name, c.photo, c.character?.takeIf { it.isNotBlank() }) { model.push(Screen.Person(c.name)) }
+                                PersonCard(c.name, c.photo, c.character?.takeIf { it.isNotBlank() }, place.mark("person/${c.name}")) { model.push(Screen.Person(c.name)) }
                             }
                         }
                     }
@@ -139,7 +141,7 @@ fun RemoteScreen(model: AppModel, lib: Library, item: Item) {
             if (item.kind == Kind.Series && item.seasons.isNotEmpty()) {
                 if (item.seasons.size > 1) item(key = "seasons") {
                     LazyRow(contentPadding = PaddingValues(horizontal = EDGE), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        itemsIndexed(item.seasons) { i, s -> TvButton(s.label, { season = i }, selected = i == season) }
+                        itemsIndexed(item.seasons) { i, s -> TvButton(s.label, { season = i }, place.mark("season/$i"), selected = i == season) }
                     }
                 }
                 item(key = "episodes/$season") {
@@ -152,6 +154,7 @@ fun RemoteScreen(model: AppModel, lib: Library, item: Item) {
                                     art = ep.still ?: item.backdrop, title = ep.title.ifEmpty { "Episode ${ep.number}" },
                                     sub = listOfNotNull("E${ep.number}", ep.aired?.let(::dateLong)).joinToString(" · "),
                                     width = 280.dp, ratio = 16f / 9f, onClick = {}, onFocus = { focusedEp = ep },
+                                    modifier = place.mark("episode/${ep.number}"),
                                 )
                             }
                         }
@@ -171,7 +174,7 @@ fun RemoteScreen(model: AppModel, lib: Library, item: Item) {
                     Column {
                         RowTitle("On the server: like this, ready to watch")
                         LazyRow(contentPadding = PaddingValues(horizontal = EDGE), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            items(similar, key = { it.id }) { i -> PosterCard(model, i) }
+                            items(similar, key = { it.id }) { i -> PosterCard(model, i, modifier = place.mark("like/${i.id}")) }
                         }
                     }
                 }
@@ -188,12 +191,12 @@ fun RemoteScreen(model: AppModel, lib: Library, item: Item) {
             }
             if (rows.isNotEmpty()) item(key = "info") {
                 Panel(Modifier.padding(horizontal = EDGE).widthIn(max = 640.dp)) {
-                    MonoText("Info", 12.sp, TEAL)
+                    MonoText("Info", 13.sp, TEAL)
                     InfoRows(rows)
                 }
             }
             if (d.loading || item.overview.isEmpty() && item.cast.isEmpty()) item(key = "loading") {
-                MonoText("Looking up the details…", 11.sp, MUTED, Modifier.padding(horizontal = EDGE))
+                MonoText("Looking up the details…", 13.sp, MUTED, Modifier.padding(horizontal = EDGE))
             }
         }
     }
@@ -205,7 +208,8 @@ private fun RequestRow(model: AppModel, item: Item, first: FocusRequester) {
     val d = model.discover
     val req = d.requestFor(item)
     // Request turns into Back once it's sent: focus goes along
-    LaunchedEffect(req != null) { if (req != null) first.focusSoon() }
+    val had = remember { req != null }
+    LaunchedEffect(req != null) { if (req != null && !had) first.focusSoon() }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         val signedIn = model.client?.token != null
         val (color, status) = when (req?.status) {

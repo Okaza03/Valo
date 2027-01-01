@@ -37,10 +37,10 @@ fun WhatsNew(notes: List<Note>, onClose: () -> Unit) {
     Modal(620.dp, onClose, footer = {
         TvButton("Got it", onClose, Modifier.focusRequester(ok), primary = true)
         Spacer(Modifier.height(10.dp))
-        Text("Full release notes: github.com/Okaza03/Valo/releases", fontSize = 13.sp, color = MUTED)
+        Text("Full release notes: github.com/Okaza03/Valo/releases", fontSize = 14.sp, color = MUTED)
     }) {
         Column(Modifier.padding(horizontal = 32.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            MonoText("Valo ${Updates.VERSION}", 12.sp, MUTED)
+            MonoText("Valo ${Updates.VERSION}", 13.sp, MUTED)
             Text("What's new", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = TEXT)
             Spacer(Modifier.height(10.dp))
             for (n in notes) {
@@ -71,7 +71,7 @@ fun Crashed(model: AppModel, why: String, onClose: () -> Unit) {
                     "If it keeps closing, a photo of this helps us fix it: github.com/Okaza03/Valo/issues",
                 fontSize = 15.sp, color = MUTED,
             )
-            Text(why, fontSize = 12.sp, fontFamily = Mono, color = TEXT)
+            Text(why, fontSize = 13.sp, fontFamily = Mono, color = TEXT)
         }
     }
 }
@@ -100,7 +100,7 @@ fun Arrivals(model: AppModel, lib: Library) {
             val series = items.count { it.kind == Kind.Series && it.id !in model.newSeasons }
             val seasons = model.newSeasons.values.sumOf { it.size }
             Column(Modifier.padding(horizontal = 32.dp)) {
-                MonoText(summary(movies, series, seasons, gone.size), 12.sp, MUTED)
+                MonoText(summary(movies, series, seasons, gone.size), 13.sp, MUTED)
                 val server = model.client?.name ?: "your server"
                 val title = if (items.isEmpty()) "Removed from $server" else "New on $server"
                 Text(title, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = TEXT)

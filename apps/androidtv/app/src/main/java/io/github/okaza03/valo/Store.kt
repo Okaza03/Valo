@@ -5,6 +5,7 @@ package io.github.okaza03.valo
 import android.content.Context
 import kotlinx.serialization.Serializable
 import java.io.File
+import java.util.concurrent.Executors
 
 class Prefs(context: Context) {
     private val p = context.getSharedPreferences("valo", Context.MODE_PRIVATE)
@@ -65,6 +66,8 @@ class Progress(private val file: File) {
 
     private val entries = HashMap<String, Entry>()
     private val unsent = HashSet<String>()
+    /** Writes the file: storage on a TV can be slow enough to make the picture stutter. */
+    private val disk = Executors.newSingleThreadExecutor()
 
     init {
         runCatching { json.decodeFromString<Saved>(file.readText()) }.onSuccess {
@@ -123,11 +126,12 @@ class Progress(private val file: File) {
         unsent -= key
     }
 
-    @Synchronized
-    fun flush() {
+    /** Save it all, in the background and in order. */
+    fun flush() = disk.execute {
         runCatching {
+            val now = synchronized(this) { Saved(entries.toMap(), unsent.toSet()) }
             val tmp = File(file.path + ".tmp")
-            tmp.writeText(json.encodeToString(Saved.serializer(), Saved(entries.toMap(), unsent.toSet())))
+            tmp.writeText(json.encodeToString(Saved.serializer(), now))
             tmp.renameTo(file)
         }
     }

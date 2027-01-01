@@ -1,6 +1,7 @@
 // The phone's look: the desktop app's colors and fonts on touch controls.
 package io.github.okaza03.valo.ui
 
+import androidx.compose.ui.platform.LocalConfiguration
 import android.view.ContextThemeWrapper
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -72,6 +73,10 @@ import io.github.okaza03.valo.cast.Caster
 
 /** Space kept clear at the screen's sides. */
 val PAD = 16.dp
+
+/** How tall the artwork across the top of a page is: sideways it would fill the whole screen. */
+@Composable
+fun bigArtHeight(): Dp = with(LocalConfiguration.current) { minOf(screenWidthDp / 1.6f, screenHeightDp * 0.6f).dp }
 
 val LocalCast = staticCompositionLocalOf<Caster> { error("no Caster") }
 
@@ -232,7 +237,7 @@ fun ArtCard(
             Modifier.fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(6.dp)).background(SURFACE)
                 .combinedClickable(onClick = onClick, onLongClick = { open = menu() }),
         ) {
-            if (art != null) Art(art, Modifier.fillMaxSize()) else Placeholder(title)
+            if (art != null) Art(art, Modifier.fillMaxSize()) { Placeholder(title) } else Placeholder(title)
             if (watched) WatchedSash()
             if (progress != null && progress > 0f) {
                 ProgressBar(progress, Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(8.dp, 0.dp, 8.dp, 5.dp))
@@ -354,7 +359,7 @@ fun Avatar(name: String, size: Dp) {
 fun PersonCard(name: String, photo: String?, role: String?, onClick: () -> Unit) {
     Column(Modifier.width(84.dp).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(72.dp).clip(CircleShape)) {
-            if (photo != null) Art(photo, Modifier.fillMaxSize()) else Avatar(name, 72.dp)
+            if (photo != null) Art(photo, Modifier.fillMaxSize()) { Avatar(name, 72.dp) } else Avatar(name, 72.dp)
         }
         Spacer(Modifier.height(6.dp))
         Text(name, color = TEXT, fontSize = 12.sp, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)

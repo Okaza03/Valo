@@ -4,6 +4,7 @@
 // watching stats and "Your devices" (the desktop app's browse/people.rs).
 package io.github.okaza03.valo.ui
 
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,9 +57,10 @@ fun PersonScreen(model: AppModel, lib: Library, name: String) {
     val p = remember(lib, name) { Person(lib, name) }
     val titles = p.titles
     val first = remember { FocusRequester() }
+    val place = rememberPlace()
     LaunchedEffect(name) {
         model.discover.loadFilms(name)
-        first.focusSoon()
+        place.land(first)
     }
     // their best-known part: the highest-scored title they acted in
     val known = (p.movies + p.shows).maxByOrNull { it.item.score ?: 0f }
@@ -85,14 +87,17 @@ fun PersonScreen(model: AppModel, lib: Library, name: String) {
             modifier = Modifier.fillMaxSize(),
         ) {
             item {
-                Row(Modifier.padding(horizontal = EDGE), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.padding(horizontal = EDGE).onFocusChanged { if (it.hasFocus) place.clear() },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Box(Modifier.size(150.dp).clip(CircleShape)) {
                         val photo = p.photo ?: model.discover.personPhoto(name)
                         if (photo != null) Art(photo, Modifier.fillMaxSize()) else Avatar(name, 150.dp)
                     }
                     Spacer(Modifier.width(32.dp))
                     Column(Modifier.fillMaxWidth(0.7f)) {
-                        MonoText(p.roles.ifEmpty { listOf("Person") }.joinToString("  ·  "), 12.sp, TEAL)
+                        MonoText(p.roles.ifEmpty { listOf("Person") }.joinToString("  ·  "), 13.sp, TEAL)
                         Spacer(Modifier.height(6.dp))
                         Text(name, fontSize = 40.sp, fontWeight = FontWeight.Black, color = TEXT, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(6.dp))
@@ -112,7 +117,7 @@ fun PersonScreen(model: AppModel, lib: Library, name: String) {
                 }
             }
             if (titles.isEmpty()) {
-                item { MonoText("Nothing in your library with them", 12.sp, MUTED, Modifier.padding(horizontal = EDGE)) }
+                item { MonoText("Nothing in your library with them", 13.sp, MUTED, Modifier.padding(horizontal = EDGE)) }
             }
             for ((title, list) in listOf("Movies" to p.movies, "TV shows" to p.shows, "Directed" to p.directed, "Created" to p.created)) {
                 if (list.isEmpty()) continue
@@ -130,7 +135,7 @@ fun PersonScreen(model: AppModel, lib: Library, name: String) {
                                     c.character != null -> "as ${c.character}"
                                     else -> year
                                 }
-                                PosterCard(model, c.item, sub)
+                                PosterCard(model, c.item, sub, modifier = place.mark("$title/${c.item.id}"))
                             }
                         }
                     }
@@ -146,13 +151,13 @@ fun PersonScreen(model: AppModel, lib: Library, name: String) {
                         ) {
                             items(costars, key = { it.first }) { (who, k) ->
                                 val photo = titles.firstNotNullOfOrNull { i -> i.cast.find { same(it.name, who) }?.photo }
-                                PersonCard(who, photo, "$k title${if (k == 1) "" else "s"}") { model.push(Screen.Person(who)) }
+                                PersonCard(who, photo, "$k title${if (k == 1) "" else "s"}", place.mark("with/$who")) { model.push(Screen.Person(who)) }
                             }
                         }
                     }
                 }
             }
-            filmography(model, films, filmIds, shownFilms, filmFilter) { filmFilter = it }
+            filmography(model, place, films, filmIds, shownFilms, filmFilter) { filmFilter = it }
             if (titles.isNotEmpty()) {
                 item(key = "about") {
                     val genres = top(titles.flatMap { it.genres }, 4)
@@ -169,7 +174,7 @@ fun PersonScreen(model: AppModel, lib: Library, name: String) {
                         add("You've watched" to "$watched of ${titles.size}")
                     }
                     Panel(Modifier.padding(horizontal = EDGE).width(560.dp)) {
-                        MonoText("About", 12.sp, TEAL)
+                        MonoText("About", 13.sp, TEAL)
                         InfoRows(rows)
                     }
                 }
@@ -186,16 +191,16 @@ private const val FILM_COLS = 6
 
 /** Everything a person has been in, and which of it is on the server. */
 private fun LazyListScope.filmography(
-    model: AppModel, films: Films, ids: List<Pair<String, Boolean>>, shown: List<Item>, filter: FilmFilter, onFilter: (FilmFilter) -> Unit,
+    model: AppModel, place: Place, films: Films, ids: List<Pair<String, Boolean>>, shown: List<Item>, filter: FilmFilter, onFilter: (FilmFilter) -> Unit,
 ) {
     item(key = "films") {
         Column(Modifier.padding(horizontal = EDGE)) {
-            MonoText("Everything they've been in", 12.sp, TEAL)
+            MonoText("Everything they've been in", 13.sp, TEAL)
             Spacer(Modifier.height(4.dp))
             Text("Filmography", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TEXT)
             Spacer(Modifier.height(8.dp))
             when (films) {
-                Films.Loading -> MonoText("Looking them up…", 11.sp, MUTED)
+                Films.Loading -> MonoText("Looking them up…", 13.sp, MUTED)
                 is Films.Failed -> Text("Couldn't look them up: ${films.message}", color = MUTED, fontSize = 14.sp)
                 is Films.Done -> if (films.f.credits.isEmpty()) Text("Wikidata doesn't list any titles for them.", color = MUTED, fontSize = 14.sp)
             }
@@ -214,7 +219,7 @@ private fun LazyListScope.filmography(
                 ),
                 onFilter,
             )
-            if (shown.isEmpty()) MonoText("Nothing here", 12.sp, MUTED)
+            if (shown.isEmpty()) MonoText("Nothing here", 13.sp, MUTED)
         }
     }
     // a list item per line: only the posters on screen are loaded, not a whole career's
@@ -222,7 +227,7 @@ private fun LazyListScope.filmography(
         Row(Modifier.padding(horizontal = EDGE), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             for (i in line) {
                 val sub = listOfNotNull(i.year?.toString(), if (i.remote) "not on server" else null).joinToString(" · ")
-                PosterCard(model, i, sub)
+                PosterCard(model, i, sub, modifier = place.mark("film/${i.id}"))
             }
         }
     }
@@ -253,11 +258,11 @@ fun ProfileScreen(model: AppModel, lib: Library) {
                     Avatar(name, 120.dp)
                     Spacer(Modifier.width(28.dp))
                     Column {
-                        MonoText("Profile", 12.sp, TEAL)
+                        MonoText("Profile", 13.sp, TEAL)
                         Spacer(Modifier.height(4.dp))
                         Text(name, fontSize = 40.sp, fontWeight = FontWeight.Black, color = TEXT)
                         Spacer(Modifier.height(4.dp))
-                        MonoText("${if (signedIn) "Signed in to" else "Connected to"} ${c.name}  ·  ${c.base}", 11.sp, MUTED)
+                        MonoText("${if (signedIn) "Signed in to" else "Connected to"} ${c.name}  ·  ${c.base}", 13.sp, MUTED)
                         Spacer(Modifier.height(14.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             if (signedIn) {
@@ -314,13 +319,13 @@ fun ProfileScreen(model: AppModel, lib: Library) {
                 Row(Modifier.padding(horizontal = EDGE), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                     if (w.genres.isNotEmpty()) {
                         Panel(Modifier.weight(1f)) {
-                            MonoText("Favorite genres", 12.sp, TEAL)
+                            MonoText("Favorite genres", 13.sp, TEAL)
                             val max = w.genres.first().value.coerceAtLeast(1.0)
                             for ((g, s) in w.genres) Bar(g, fmtRuntime(s), (s / max).toFloat())
                         }
                     }
                     Panel(Modifier.weight(1f)) {
-                        MonoText("Watching", 12.sp, TEAL)
+                        MonoText("Watching", 13.sp, TEAL)
                         InfoRows(
                             listOf(
                                 "Movies" to time(w.movieSecs),
@@ -329,7 +334,7 @@ fun ProfileScreen(model: AppModel, lib: Library) {
                             ) + w.shows.map { (s, done, t) -> s.title to "$done of ${s.episodes.size} episodes · ${fmtRuntime(t)}" },
                             labelWidth = 170.dp,
                         )
-                        Text("Counted from your watch history on this server.", color = MUTED, fontSize = 12.sp)
+                        Text("Counted from your watch history on this server.", color = MUTED, fontSize = 13.sp)
                     }
                 }
             }
@@ -346,7 +351,7 @@ private fun Stat(value: String, label: String, modifier: Modifier) {
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(value, color = TEXT, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        Text(label, color = MUTED, fontSize = 13.sp, lineHeight = 16.sp, minLines = 2, maxLines = 2)
+        Text(label, color = MUTED, fontSize = 14.sp, lineHeight = 16.sp, minLines = 2, maxLines = 2)
     }
 }
 
@@ -356,7 +361,7 @@ private fun Bar(label: String, value: String, f: Float) {
     Column {
         Row {
             Text(label, color = TEXT, fontSize = 14.sp, modifier = Modifier.weight(1f))
-            MonoText(value, 11.sp, MUTED)
+            MonoText(value, 13.sp, MUTED)
         }
         Spacer(Modifier.height(4.dp))
         Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(2.dp)).background(TEXT.copy(alpha = 0.08f))) {
@@ -369,7 +374,7 @@ private fun Bar(label: String, value: String, f: Float) {
 @Composable
 private fun DevicesSection(model: AppModel) {
     Column(Modifier.padding(horizontal = EDGE), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        MonoText("Your devices", 13.sp)
+        MonoText("Your devices", 14.sp)
         when (val d = model.devices) {
             Devices.Loading -> Text("Loading…", color = MUTED, fontSize = 14.sp)
             Devices.Unsupported -> Text("This server doesn't list the devices you're signed in on.", color = MUTED, fontSize = 14.sp)

@@ -3,6 +3,14 @@
 // While connected to a TV, this page is the remote instead.
 package io.github.okaza03.valo.ui
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.MutableState
+import android.view.ScaleGestureDetector
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.pm.ActivityInfo
@@ -69,6 +77,14 @@ import io.github.okaza03.valo.cast.Caster
 /** Jump this far with the skip buttons. */
 private const val SKIP_MS = 10_000L
 
+/** The video playing on the phone itself, for the small window Android shows it in when the app is left. */
+object LocalVideo {
+    /** One is running, and not paused. */
+    var playing = false
+    /** It's in the small window: the picture only. */
+    var small by mutableStateOf(false)
+}
+
 @Composable
 fun PlayerScreen(model: AppModel, item: Item, screen: Screen.Player) {
     val cast = LocalCast.current
@@ -106,10 +122,31 @@ private fun PhonePlayer(model: AppModel, item: Item, screen: Screen.Player, star
     FullScreen()
     LaunchedEffect(Unit) { started() }
     var panel by remember(screen.episodeId) { mutableStateOf(false) }
+    val skips = remember(screen.episodeId) { Skips() }
+    // pinched out: the picture fills the screen, and its edges fall off
+    val fill = rememberSaveable { mutableStateOf(false) }
+    var view by remember { mutableStateOf<PlayerView?>(null) }
+    LaunchedEffect(view, LocalVideo.small) {
+        view?.useController = !LocalVideo.small
+        if (LocalVideo.small) view?.hideController()
+    }
+    DisposableEffect(Unit) { onDispose { LocalVideo.playing = false } }
     VideoPlayer(
         model, item, screen,
-        setup = { player -> doubleTapToSkip(player) },
+        setup = { player ->
+            resizeMode = if (fill.value) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+            gestures(player, skips, fill)
+            LocalVideo.playing = player.isPlaying
+            player.addListener(object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    LocalVideo.playing = isPlaying
+                }
+            })
+        },
+        onView = { view = it },
     ) { s ->
+        if (LocalVideo.small) return@VideoPlayer
+        SkipNote(skips)
         if (s.hud || s.error != null) {
             Row(
                 Modifier.fillMaxWidth()
@@ -135,24 +172,48 @@ private fun PhonePlayer(model: AppModel, item: Item, screen: Screen.Player, star
         s.error?.let {
             Column(Modifier.align(Alignment.Center).widthIn(max = 560.dp).padding(24.dp)) {
                 Text(it, color = ERROR, fontSize = 16.sp)
+                Spacer(Modifier.height(12.dp))
+                Btn("Try again", s.retry, primary = true)
             }
         }
     }
 }
 
-/** A double tap on the left or right side jumps back or ahead; single taps stay the controls'. */
+/**
+ * A double tap on the left or right side jumps back or ahead, and a pinch
+ * fills the screen or fits it again; single taps stay the controls'.
+ */
 @SuppressLint("ClickableViewAccessibility")
-private fun PlayerView.doubleTapToSkip(player: Player) {
+private fun PlayerView.gestures(player: Player, skips: Skips, fill: MutableState<Boolean>) {
     val detector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDoubleTap(e: MotionEvent): Boolean {
             val by = if (e.x < width / 2f) -SKIP_MS else SKIP_MS
             player.seekTo((player.currentPosition + by).coerceAtLeast(0))
+            skips.add((by / 1000).toInt())
             return true
         }
     })
+    val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScaleEnd(d: ScaleGestureDetector) {
+            fill.value = d.currentSpan > pinchFrom
+            resizeMode = if (fill.value) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+
+        private var pinchFrom = 0f
+
+        override fun onScaleBegin(d: ScaleGestureDetector): Boolean {
+            pinchFrom = d.currentSpan
+            return true
+        }
+    })
+    // a second finger was down: lifting them isn't a tap
+    var two = false
     setOnTouchListener { _, e ->
-        detector.onTouchEvent(e)
-        false
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) two = false
+        if (e.pointerCount > 1) two = true
+        pinch.onTouchEvent(e)
+        if (!two) detector.onTouchEvent(e)
+        two
     }
 }
 
@@ -231,73 +292,97 @@ private fun CastRemote(model: AppModel, cast: Caster, item: Item, screen: Screen
     val season = episode?.let { e -> item.seasons.find { s -> s.episodes.any { it.id == e.id } } }
     val next = episode?.let { model.episodeAfter(item, it.id) }
 
+    @Composable
+    fun Title(poster: Dp, modifier: Modifier) {
+        Column(modifier.padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Art(item.poster, Modifier.height(poster).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)))
+            Spacer(Modifier.height(20.dp))
+            Text(item.title, color = TEXT, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (episode != null) {
+                Text(
+                    listOfNotNull(season?.code(episode.number), episode.title.takeIf { it.isNotEmpty() }).joinToString("  ·  "),
+                    color = MUTED, fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            MonoText("Playing on ${cast.device ?: "your TV"}", 11.sp, TEAL)
+            cast.error?.let {
+                Spacer(Modifier.height(12.dp))
+                Text(it, color = ERROR, fontSize = 14.sp, textAlign = TextAlign.Center)
+            }
+        }
+    }
+
+    @Composable
+    fun Controls(modifier: Modifier) {
+        Column(modifier.padding(horizontal = 24.dp, vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            val dur = cast.durationMs.toFloat().coerceAtLeast(1f)
+            Slider(
+                value = (dragging ?: cast.positionMs.toFloat()).coerceIn(0f, dur),
+                onValueChange = { dragging = it },
+                onValueChangeFinished = {
+                    dragging?.let { cast.seek(it.toLong()) }
+                    dragging = null
+                },
+                valueRange = 0f..dur,
+                enabled = cast.durationMs > 0,
+            )
+            Row(Modifier.fillMaxWidth()) {
+                Text(clock(dragging?.toLong() ?: cast.positionMs), color = MUTED, fontSize = 12.sp)
+                Spacer(Modifier.weight(1f))
+                Text(clock(cast.durationMs), color = MUTED, fontSize = 12.sp)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                IconBtn(R.drawable.ic_subtitles, "Subtitles") { panel = true }
+                Skip("−10") { cast.seek((cast.positionMs - SKIP_MS).coerceAtLeast(0)) }
+                Box(Modifier.size(64.dp).clip(CircleShape).background(Color.White).clickable(onClick = cast::togglePause), contentAlignment = Alignment.Center) {
+                    if (cast.buffering) {
+                        CircularProgressIndicator(Modifier.size(28.dp), color = INK)
+                    } else {
+                        Ic(if (cast.playing) R.drawable.ic_pause else R.drawable.ic_play, if (cast.playing) "Pause" else "Play", Modifier.size(32.dp), INK)
+                    }
+                }
+                Skip("+10") { cast.seek((cast.positionMs + SKIP_MS).coerceAtMost(cast.durationMs)) }
+                if (next != null) {
+                    IconBtn(R.drawable.ic_next, "Next episode") { model.swap(Screen.Player(item.id, next.id)) }
+                } else {
+                    Spacer(Modifier.size(48.dp))
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Btn("Stop casting", {
+                cast.stop()
+                model.back()
+            }, Modifier.fillMaxWidth())
+        }
+    }
+
     Box(Modifier.fillMaxSize().background(BG)) {
         Art(item.backdrop ?: item.poster, Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to BG.copy(alpha = 0.6f), 0.7f to BG)))
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconBtn(R.drawable.ic_back, "Back") { model.back() }
                 Spacer(Modifier.weight(1f))
                 CastButton()
             }
-            Spacer(Modifier.weight(1f))
-            Column(Modifier.padding(horizontal = 24.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Art(item.poster, Modifier.height(240.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)))
-                Spacer(Modifier.height(20.dp))
-                Text(item.title, color = TEXT, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (episode != null) {
-                    Text(
-                        listOfNotNull(season?.code(episode.number), episode.title.takeIf { it.isNotEmpty() }).joinToString("  ·  "),
-                        color = MUTED, fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                MonoText("Playing on ${cast.device ?: "your TV"}", 11.sp, TEAL)
-                cast.error?.let {
-                    Spacer(Modifier.height(12.dp))
-                    Text(it, color = ERROR, fontSize = 14.sp, textAlign = TextAlign.Center)
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            Column(Modifier.padding(horizontal = 24.dp, vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                val dur = cast.durationMs.toFloat().coerceAtLeast(1f)
-                Slider(
-                    value = (dragging ?: cast.positionMs.toFloat()).coerceIn(0f, dur),
-                    onValueChange = { dragging = it },
-                    onValueChangeFinished = {
-                        dragging?.let { cast.seek(it.toLong()) }
-                        dragging = null
-                    },
-                    valueRange = 0f..dur,
-                    enabled = cast.durationMs > 0,
-                )
-                Row(Modifier.fillMaxWidth()) {
-                    Text(clock(dragging?.toLong() ?: cast.positionMs), color = MUTED, fontSize = 12.sp)
-                    Spacer(Modifier.weight(1f))
-                    Text(clock(cast.durationMs), color = MUTED, fontSize = 12.sp)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    IconBtn(R.drawable.ic_subtitles, "Subtitles") { panel = true }
-                    Skip("−10") { cast.seek((cast.positionMs - SKIP_MS).coerceAtLeast(0)) }
-                    Box(Modifier.size(64.dp).clip(CircleShape).background(Color.White).clickable(onClick = cast::togglePause), contentAlignment = Alignment.Center) {
-                        if (cast.buffering) {
-                            CircularProgressIndicator(Modifier.size(28.dp), color = INK)
-                        } else {
-                            Ic(if (cast.playing) R.drawable.ic_pause else R.drawable.ic_play, if (cast.playing) "Pause" else "Play", Modifier.size(32.dp), INK)
-                        }
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val high = maxHeight
+                if (maxWidth > high) {
+                    // sideways: what's playing on the left, the buttons beside it
+                    Row(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = high), verticalAlignment = Alignment.CenterVertically) {
+                        Title((high * 0.5f).coerceIn(80.dp, 240.dp), Modifier.weight(1f))
+                        Controls(Modifier.weight(1.3f))
                     }
-                    Skip("+10") { cast.seek((cast.positionMs + SKIP_MS).coerceAtMost(cast.durationMs)) }
-                    if (next != null) {
-                        IconBtn(R.drawable.ic_next, "Next episode") { model.swap(Screen.Player(item.id, next.id)) }
-                    } else {
-                        Spacer(Modifier.size(48.dp))
+                } else {
+                    Column(
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = high),
+                        verticalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        Title((high * 0.36f).coerceIn(100.dp, 240.dp), Modifier.fillMaxWidth())
+                        Controls(Modifier.fillMaxWidth())
                     }
                 }
-                Spacer(Modifier.height(16.dp))
-                Btn("Stop casting", {
-                    cast.stop()
-                    model.back()
-                }, Modifier.fillMaxWidth())
             }
         }
         if (panel) {

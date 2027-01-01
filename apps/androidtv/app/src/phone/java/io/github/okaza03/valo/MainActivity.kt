@@ -1,5 +1,22 @@
 package io.github.okaza03.valo
 
+import io.github.okaza03.valo.ui.potato
+import io.github.okaza03.valo.ui.Pages
+import io.github.okaza03.valo.ui.LocalVideo
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedVisibility
+import android.widget.Toast
+import android.util.Rational
+import android.content.res.Configuration
+import android.app.PictureInPictureParams
 import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
@@ -110,6 +127,19 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    // leaving the app during a video: it carries on in a small window
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < 26 || !LocalVideo.playing || !packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        // not where the phone's settings forbid it
+        runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        LocalVideo.small = isInPictureInPictureMode
+    }
+
     override fun onResume() {
         super.onResume()
         model.resumed()
@@ -128,11 +158,20 @@ private fun Root(model: AppModel, cast: Caster) {
     val s = model.screen
     val player = s is Screen.Player
     val lib = model.library
+    // the remote shows it on its own page; anywhere else it would go unseen
+    val context = LocalContext.current
+    LaunchedEffect(cast.error) { cast.error?.let { if (!player || cast.device == null) Toast.makeText(context, it, Toast.LENGTH_LONG).show() } }
     Box(Modifier.fillMaxSize().background(BG)) {
         // the video runs under the system bars; everything else stays clear of them
         Column(Modifier.fillMaxSize().then(if (player) Modifier else Modifier.statusBarsPadding())) {
             Box(Modifier.weight(1f).fillMaxWidth()) { App(model) }
-            if (cast.now != null && !player) MiniCast(model, cast)
+            // the title stays on the bar while it slides away
+            var onTv by remember { mutableStateOf(cast.now) }
+            cast.now?.let { onTv = it }
+            val ms = if (potato || player) 0 else 250
+            AnimatedVisibility(cast.now != null && !player, enter = expandVertically(tween(ms)), exit = shrinkVertically(tween(ms))) {
+                onTv?.let { MiniCast(model, cast, it) }
+            }
             when {
                 s.tab && lib != null -> BottomBar(model)
                 !player -> Box(Modifier.navigationBarsPadding())
@@ -157,7 +196,7 @@ private fun Root(model: AppModel, cast: Caster) {
 @Composable
 private fun App(model: AppModel) {
     val lib = model.library
-    when (val s = model.screen) {
+    Pages(model, slide = 28.dp) { s -> when (s) {
         is Screen.Loading -> LoadingScreen(s.message)
         is Screen.Setup -> SetupScreen(model, s.error)
         is Screen.Login -> LoginScreen(model, s.error)
@@ -173,5 +212,5 @@ private fun App(model: AppModel) {
         is Screen.Person -> if (lib != null) PersonScreen(model, lib, s.name)
         Screen.Profile -> if (lib != null) ProfileScreen(model, lib)
         Screen.Streaming -> if (lib != null) StreamingScreen(model, lib)
-    }
+    } }
 }

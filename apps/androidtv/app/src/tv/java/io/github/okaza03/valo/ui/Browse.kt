@@ -228,9 +228,9 @@ private fun ProfileMenu(model: AppModel) {
                 Avatar(user, 24.dp)
                 Spacer(Modifier.width(10.dp))
                 val ink = androidx.tv.material3.LocalContentColor.current
-                MonoText(user, 12.sp, ink)
+                MonoText(user, 13.sp, ink)
                 Spacer(Modifier.width(10.dp))
-                Text("▾", color = ink.copy(alpha = 0.6f), fontSize = 13.sp)
+                Text("▾", color = ink.copy(alpha = 0.6f), fontSize = 14.sp)
             }
         }
         Menu(
@@ -243,7 +243,7 @@ private fun ProfileMenu(model: AppModel) {
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(user, color = TEXT, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        MonoText(model.client?.name ?: "", 11.sp, MUTED)
+                        MonoText(model.client?.name ?: "", 13.sp, MUTED)
                     }
                 }
             },
@@ -252,10 +252,10 @@ private fun ProfileMenu(model: AppModel) {
                 null,
                 MenuItem(if (model.busy) "Refreshing…" else "Refresh library") { model.loadLibrary() },
                 MenuItem("Settings") { settings = true },
-                MenuItem("Change server", model::changeServer),
+                MenuItem("Change server", onClick = model::changeServer),
                 null,
-                if (model.profile != null) MenuItem("Switch profile", model::switchProfile) else null,
-                if (model.client?.token != null) MenuItem("Sign out", model::signOut) else null,
+                if (model.profile != null) MenuItem("Switch profile", onClick = model::switchProfile) else null,
+                if (model.client?.token != null) MenuItem("Sign out", onClick = model::signOut) else null,
                 MenuItem("Quit") { (ctx as? Activity)?.finish() },
             ).let { l -> l.filterIndexed { i, it -> it != null || (i > 0 && l[i - 1] != null) } },
         )
@@ -304,7 +304,7 @@ private fun Settings(model: AppModel, onClose: () -> Unit) {
 private fun <T> Choice(label: String, value: T, options: List<Pair<T, String>>, onPick: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        MonoText(label, 11.sp, MUTED)
+        MonoText(label, 13.sp, MUTED)
         Spacer(Modifier.width(10.dp))
         Box {
             Button(
@@ -325,13 +325,13 @@ private fun <T> Choice(label: String, value: T, options: List<Pair<T, String>>, 
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(options.find { it.first == value }?.second ?: "", fontSize = 14.sp, maxLines = 1, modifier = Modifier.weight(1f))
-                    Text("▾", color = androidx.tv.material3.LocalContentColor.current.copy(alpha = 0.6f), fontSize = 13.sp)
+                    Text("▾", color = androidx.tv.material3.LocalContentColor.current.copy(alpha = 0.6f), fontSize = 14.sp)
                 }
             }
             Menu(
                 open = open,
                 onDismiss = { open = false },
-                items = options.map { (v, text) -> MenuItem(text) { onPick(v) } },
+                items = options.map { (v, text) -> MenuItem(text, on = v == value) { onPick(v) } },
             )
         }
     }
@@ -399,18 +399,18 @@ private fun SearchResults(model: AppModel, lib: Library) {
         extra = more,
         extraHeader = {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 18.dp, bottom = 4.dp)) {
-                MonoText("Not on the server", 13.sp, TEAL)
+                MonoText("Not on the server", 14.sp, TEAL)
                 Spacer(Modifier.width(10.dp))
-                MonoText(if (found?.third == true) "${more.size}…" else more.size.toString(), 13.sp, MUTED)
+                MonoText(if (found?.third == true) "${more.size}…" else more.size.toString(), 14.sp, MUTED)
                 Spacer(Modifier.width(16.dp))
-                Text("Open one to request it.", color = MUTED, fontSize = 13.sp)
+                Text("Open one to request it.", color = MUTED, fontSize = 14.sp)
             }
         },
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 14.dp, bottom = 4.dp)) {
-            MonoText("Results for “${model.query.trim()}”", 13.sp)
+            MonoText("Results for “${model.query.trim()}”", 14.sp)
             Spacer(Modifier.width(10.dp))
-            MonoText(hits.size.toString(), 13.sp, MUTED)
+            MonoText(hits.size.toString(), 14.sp, MUTED)
         }
     }
 }
@@ -439,7 +439,7 @@ fun StreamingScreen(model: AppModel, lib: Library) {
             if (pick == null) {
                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                     Spacer(Modifier.height(120.dp))
-                    MonoText(if (d.loading) "Loading the catalogs" else "No catalogs yet", 13.sp, MUTED)
+                    MonoText(if (d.loading) "Loading the catalogs" else "No catalogs yet", 14.sp, MUTED)
                 }
                 return@LibraryPage
             }
@@ -449,7 +449,7 @@ fun StreamingScreen(model: AppModel, lib: Library) {
                     sub = { i -> if (i.remote) listOfNotNull(i.year?.toString(), "not on server").joinToString(" · ") else i.year?.toString() },
                 ) {
                     Column(Modifier.padding(top = 14.dp, bottom = 10.dp)) {
-                        MonoText("Streaming", 12.sp, TEAL)
+                        MonoText("Streaming", 13.sp, TEAL)
                         Spacer(Modifier.height(4.dp))
                         Text(pick, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = TEXT)
                         Text(
@@ -528,7 +528,7 @@ private fun PosterGrid(
         if (items.isEmpty()) {
             item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
                 Box(Modifier.fillMaxWidth().padding(top = 40.dp), contentAlignment = Alignment.Center) {
-                    MonoText(if (extra.isEmpty()) empty else "Nothing on the server matches", 12.sp, MUTED)
+                    MonoText(if (extra.isEmpty()) empty else "Nothing on the server matches", 13.sp, MUTED)
                 }
             }
         }

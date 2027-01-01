@@ -3,6 +3,7 @@
 // results (the server's titles, then the addons').
 package io.github.okaza03.valo.ui
 
+import io.github.okaza03.valo.cast.Casting
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -98,8 +99,7 @@ fun BottomBar(model: AppModel) {
 
 /** What's on the TV, under the page, while you browse. */
 @Composable
-fun MiniCast(model: AppModel, cast: Caster) {
-    val n = cast.now ?: return
+fun MiniCast(model: AppModel, cast: Caster, n: Casting) {
     Column(Modifier.fillMaxWidth().background(SURFACE_HI).clickable { model.push(Screen.Player(n.itemId, n.episodeId)) }) {
         if (cast.durationMs > 0) {
             ProgressBar(cast.positionMs.toFloat() / cast.durationMs, Modifier.fillMaxWidth())
@@ -109,7 +109,7 @@ fun MiniCast(model: AppModel, cast: Caster) {
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(n.title, color = TEXT, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("Playing on ${cast.device ?: "your TV"}", color = MUTED, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(cast.error ?: "Playing on ${cast.device ?: "your TV"}", color = if (cast.error != null) ERROR else MUTED, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IconBtn(if (cast.playing) R.drawable.ic_pause else R.drawable.ic_play, if (cast.playing) "Pause" else "Play", onClick = cast::togglePause)
             IconBtn(R.drawable.ic_close, "Stop casting", onClick = cast::stop)
@@ -234,7 +234,7 @@ private fun PosterGrid(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(model: AppModel, lib: Library) {
-    val rows = homeRows(model, lib)
+    val rows by model.home(lib)
     // the top of the page: the first title that isn't already on a Continue watching card
     val feature = rows.firstOrNull { !it.wide }?.cards?.firstOrNull()
     val firstRow = rows.firstOrNull()?.title
@@ -243,7 +243,7 @@ fun HomeScreen(model: AppModel, lib: Library) {
         if (firstRow == "Continue watching" && model.homeList.firstVisibleItemIndex <= 1) model.homeList.scrollToItem(0)
     }
     LibraryPage(model, lib) {
-        PullToRefreshBox(model.busy, model::loadLibrary, Modifier.fillMaxSize()) {
+        PullToRefreshBox(model.busy, { model.loadLibrary() }, Modifier.fillMaxSize()) {
             LazyColumn(
                 state = model.homeList,
                 contentPadding = PaddingValues(bottom = PAD),
@@ -294,7 +294,7 @@ fun HomeScreen(model: AppModel, lib: Library) {
 /** One title, large, at the top of the home page. */
 @Composable
 private fun Feature(model: AppModel, item: Item) {
-    Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f).clickable { model.push(Screen.Details(item.id)) }) {
+    Box(Modifier.fillMaxWidth().height(bigArtHeight()).clickable { model.push(Screen.Details(item.id)) }) {
         Art(item.backdrop ?: item.poster, Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to BG)))
         Column(Modifier.align(Alignment.BottomStart).padding(horizontal = PAD)) {

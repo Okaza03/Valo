@@ -69,6 +69,10 @@ data class Subtitle(
     val url: String = "",
 )
 
+/** Where an episode's intro, recap and credits are: start and end, in seconds. */
+@Serializable
+data class Markers(val intro: List<Double>? = null, val recap: List<Double>? = null, val credits: List<Double>? = null)
+
 @Serializable
 data class Episode(
     /** "episode:<server id>" once the library is loaded. */
@@ -86,6 +90,7 @@ data class Episode(
     val subtitles: List<Subtitle> = emptyList(),
     /** Being moved between disks (see [Item.unavailable]). */
     val unavailable: Boolean = false,
+    val markers: Markers? = null,
 )
 
 @Serializable
