@@ -361,9 +361,9 @@ input.field { outline: none; }
 /* a setting and its switch */
 .setting { display: flex; align-items: center; margin: 0 -12rem; padding: 12rem; border-radius: 4rem; font-size: 17rem; }
 .setting .text { flex: 1; }
-.setting .about { font-size: 14rem; color: var(--muted); }
+.setting .desc { font-size: 14rem; color: var(--muted); }
 .setting:focus { background: #fff; color: var(--ink); }
-.setting:focus .about { color: #55575e; }
+.setting:focus .desc { color: #55575e; }
 .switch { width: 44rem; height: 24rem; padding: 3rem; border-radius: 12rem; background: var(--line-hi); }
 .switch div { width: 18rem; height: 18rem; border-radius: 50%; background: #fff; }
 .switch.on { background: var(--accent); }

@@ -279,7 +279,7 @@ function settings(model) {
     h("div", { k: "potato", class: "setting", onclick: () => { model.togglePotato(); box.draw(); } },
       h("div", { class: "text" },
         h("b", null, "Potato mode"),
-        h("div", { class: "about" }, "Plainer and lighter, for TVs that struggle.")),
+        h("div", { class: "desc" }, "Plainer and lighter, for TVs that struggle.")),
       h("div", { class: "switch" + (prefs.potato ? " on" : "") }, h("div"))),
     h("div", { class: "btns" }, button("ok", "Close", () => box.close())),
   ], "potato");
