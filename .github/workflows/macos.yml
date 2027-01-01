@@ -30,7 +30,7 @@ jobs:
       # from source: librsvg and meson pulled in 34 formulae and hung the job
       # for 6 hours. Only nasm and pkgconf come from brew (no dependencies,
       # quick to build); meson and ninja from pip, the icon renderer from cargo.
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
 
