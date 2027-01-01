@@ -31,6 +31,8 @@ thread_local! {
     /// The picture under the pointer, placed from the pointer: scrolling
     /// shifts both alike, so whoever is outside can place it in the window.
     pub static OVER: RefCell<Option<Placed>> = const { RefCell::new(None) };
+    /// The one last clicked, placed in the window.
+    pub static CLICKED: RefCell<Option<Placed>> = const { RefCell::new(None) };
 }
 
 #[derive(Clone)]

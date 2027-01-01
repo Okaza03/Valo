@@ -10,7 +10,7 @@ use iced::{
 };
 
 use super::ease;
-use super::library::art::{Placed, OVER};
+use super::library::art::{Placed, CLICKED, OVER};
 
 /// One notch of the wheel, in the 60-pixel lines Iced scrolls by: 100 pixels, like a browser.
 const NOTCH: f32 = 100.0 / 60.0;
@@ -38,17 +38,59 @@ enum What {
 pub struct Motion<'a, Message> {
     content: Element<'a, Message>,
     what: What,
-    /// The page `content` pushes out, only drawn, and the side `content` comes
-    /// from: 1 the right, -1 the left; 0: out of the picture that was clicked.
-    leaving: Option<(Element<'a, Message>, f32)>,
+    leaving: Option<Leaving<'a, Message>>,
+}
+
+/// The page before, drawn until `content` has taken its place.
+pub struct Leaving<'a, Message> {
+    pub page: Element<'a, Message>,
+    pub how: How,
+}
+
+/// How a page takes the place of the one before, when it doesn't just rise.
+#[derive(Clone)]
+pub enum How {
+    /// Pushes it out, coming in from the right (1) or the left (-1).
+    Side(f32),
+    /// Grows over it out of this picture.
+    Grow(Placed),
+    /// Is there already, while the one before shrinks into this picture.
+    Shrink(Placed),
 }
 
 impl<'a, Message> Motion<'a, Message> {
-    /// For a new `key`, slide in sideways and push this page out, or with 0
-    /// for the side, grow over it out of the picture that was clicked.
-    pub fn after(mut self, leaving: Option<(Element<'a, Message>, f32)>) -> Self {
+    /// For a new `key`, take this page's place the way it says.
+    pub fn after(mut self, leaving: Option<Leaving<'a, Message>>) -> Self {
         self.leaving = leaving;
         self
+    }
+
+    /// Draw the page on its way up from below, and out of `cover`.
+    fn rise(
+        &self,
+        come: f32,
+        seen: Rectangle,
+        cover: Option<Color>,
+        renderer: &mut Renderer,
+        page: impl FnOnce(&mut Renderer, &Rectangle),
+    ) {
+        let moved = Vector::new(0.0, (1.0 - come) * RISE);
+        // what scrolls clips itself to this: moved down, it would cover the status line
+        let visible = seen - moved;
+        let inside = |r: &mut Renderer| r.with_translation(moved, |r| page(r, &visible));
+        let Some(cover) = cover else {
+            return inside(renderer);
+        };
+        renderer.with_layer(seen, inside);
+        renderer.with_layer(seen, |r| {
+            r.fill_quad(
+                renderer::Quad {
+                    bounds: seen,
+                    ..renderer::Quad::default()
+                },
+                cover.scale_alpha(1.0 - come),
+            );
+        });
     }
 }
 
@@ -83,13 +125,9 @@ struct State {
     /// When the page was first drawn: loading it mustn't eat the movement.
     since: Option<Instant>,
     entering: bool,
-    /// Sideways, from this side; 0: up from below.
-    side: f32,
-    /// The picture under the pointer, the one last clicked, and the one the
-    /// page grows out of.
+    how: Option<How>,
+    /// The picture under the pointer.
     over: Option<Placed>,
-    clicked: Option<Placed>,
-    from: Option<Placed>,
     /// Where everything in the page on its way out is.
     leaving: layout::Node,
 }
@@ -115,12 +153,10 @@ fn between(a: Rectangle, b: Rectangle, t: f32) -> Rectangle {
 
 impl State {
     fn takes(&self) -> Duration {
-        if self.from.is_some() {
-            OPEN
-        } else if self.side == 0.0 {
-            ENTER
-        } else {
-            SLIDE
+        match self.how {
+            Some(How::Side(_)) => SLIDE,
+            Some(_) => OPEN,
+            None => ENTER,
         }
     }
 
@@ -163,10 +199,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
             key,
             since: None,
             entering,
-            side: 0.0,
+            how: None,
             over: None,
-            clicked: None,
-            from: None,
             leaving: layout::Node::default(),
         })
     }
@@ -182,9 +216,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
                 st.key.clone_from(key);
                 st.since = None;
                 st.entering = true;
-                let side = self.leaving.as_ref().map(|l| l.1);
-                st.side = side.unwrap_or(0.0);
-                st.from = st.clicked.take().filter(|_| side == Some(0.0));
+                st.how = self.leaving.as_ref().map(|l| l.how.clone());
                 if self.leaving.is_some() {
                     // it goes as it was: scrolled, its pictures there
                     tree.children.truncate(1);
@@ -194,7 +226,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
         }
         tree.children[0].diff(&self.content);
         match &self.leaving {
-            Some((page, _)) if tree.children.len() > 1 => tree.children[1].diff(page),
+            Some(l) if tree.children.len() > 1 => tree.children[1].diff(&l.page),
             _ => tree.children.truncate(1),
         }
     }
@@ -213,9 +245,9 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        if let (Some((page, _)), Some(child)) = (&mut self.leaving, tree.children.get_mut(1)) {
+        if let (Some(l), Some(child)) = (&mut self.leaving, tree.children.get_mut(1)) {
             let st = tree.state.downcast_mut::<State>();
-            st.leaving = page.as_widget_mut().layout(child, renderer, limits);
+            st.leaving = l.page.as_widget_mut().layout(child, renderer, limits);
         }
         self.content
             .as_widget_mut()
@@ -247,7 +279,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
                 return;
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                st.clicked.clone_from(&st.over);
+                CLICKED.set(st.over.clone());
             }
             _ => {}
         }
@@ -315,86 +347,70 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
         let Some(seen) = layout.bounds().intersection(viewport) else {
             return;
         };
-        if let Some((art, from)) = &st.from {
-            if let (Some((page, _)), Some(child)) = (&self.leaving, tree.children.get(1)) {
-                let corner = layout.position() - iced::Point::ORIGIN;
-                let layout = Layout::with_offset(corner, &st.leaving);
-                renderer.with_layer(seen, |r| {
-                    let (page, away) = (page.as_widget(), mouse::Cursor::Unavailable);
-                    page.draw(child, r, theme, style, layout, away, &seen);
-                });
-            }
-            let full = layout.bounds();
-            let now = between(*from, full, come);
-            let Some(shown) = now.intersection(&seen) else {
-                return;
-            };
-            let radius = art.radius * (1.0 - come);
-            let small = Transformation::translate(now.x, now.y)
-                * Transformation::scale(now.width / full.width)
-                * Transformation::translate(-full.x, -full.y);
-            renderer.with_layer(shown, |r| {
-                r.fill_quad(
-                    renderer::Quad {
-                        bounds: now,
-                        border: iced::border::rounded(radius),
-                        ..renderer::Quad::default()
-                    },
-                    cover.unwrap_or(Color::TRANSPARENT),
-                );
-                r.with_transformation(small, |r| {
-                    let visible = shown * small.inverse();
-                    let away = mouse::Cursor::Unavailable;
-                    content.draw(child, r, theme, style, layout, away, &visible);
-                });
-            });
-            // the picture over its page, until that can be read
-            renderer.with_layer(shown, |r| {
-                art.stretched(now, radius, (1.0 - come * 1.1).max(0.0), r);
-            });
-            return;
-        }
-        if st.side != 0.0 {
-            let w = layout.bounds().width * st.side;
-            let at = Vector::new((1.0 - come) * w, 0.0);
-            renderer.with_layer(seen, |r| {
-                r.with_translation(at, |r| {
-                    content.draw(child, r, theme, style, layout, cursor, &(seen - at));
-                });
-            });
-            if let (Some((page, _)), Some(child)) = (&self.leaving, tree.children.get(1)) {
-                let at = at - Vector::new(w, 0.0);
-                let corner = layout.position() - iced::Point::ORIGIN;
-                let layout = Layout::with_offset(corner, &st.leaving);
-                renderer.with_layer(seen, |r| {
-                    r.with_translation(at, |r| {
-                        let (page, away) = (page.as_widget(), mouse::Cursor::Unavailable);
-                        page.draw(child, r, theme, style, layout, away, &(seen - at));
+        let away = mouse::Cursor::Unavailable;
+        let new = (content, child, layout);
+        let old = self.leaving.as_ref().zip(tree.children.get(1));
+        let old = old.map(|(l, child)| {
+            let corner = layout.position() - iced::Point::ORIGIN;
+            let layout = Layout::with_offset(corner, &st.leaving);
+            (l.page.as_widget(), child, layout)
+        });
+        let (art, picture, size, under, over) = match &st.how {
+            Some(How::Grow((art, at))) => (art, *at, come, old, Some(new)),
+            Some(How::Shrink((art, at))) => (art, *at, 1.0 - come, Some(new), old),
+            Some(How::Side(side)) => {
+                let w = layout.bounds().width * side;
+                let at = Vector::new((1.0 - come) * w, 0.0);
+                let pages = [(Some(new), at), (old, at - Vector::new(w, 0.0))];
+                for (page, at) in pages {
+                    let Some((page, child, layout)) = page else {
+                        continue;
+                    };
+                    renderer.with_layer(seen, |r| {
+                        r.with_translation(at, |r| {
+                            page.draw(child, r, theme, style, layout, away, &(seen - at));
+                        });
                     });
-                });
+                }
+                return;
             }
-            return;
-        }
-        let moved = Vector::new(0.0, (1.0 - come) * RISE);
-        // what scrolls clips itself to this: moved down, it would cover the status line
-        let visible = seen - moved;
-        let inside = |r: &mut Renderer| {
-            r.with_translation(moved, |r| {
-                content.draw(child, r, theme, style, layout, cursor, &visible);
+            None => {
+                return self.rise(come, seen, *cover, renderer, |r, visible| {
+                    content.draw(child, r, theme, style, layout, cursor, visible);
+                })
+            }
+        };
+        if let Some((page, child, layout)) = under {
+            renderer.with_layer(seen, |r| {
+                page.draw(child, r, theme, style, layout, away, &seen);
             });
+        }
+        let full = layout.bounds();
+        let now = between(picture, full, size);
+        let (Some((page, child, layout)), Some(shown)) = (over, now.intersection(&seen)) else {
+            return;
         };
-        let Some(cover) = cover else {
-            return inside(renderer);
-        };
-        renderer.with_layer(seen, inside);
-        renderer.with_layer(seen, |r| {
+        let radius = art.radius * (1.0 - size);
+        let small = Transformation::translate(now.x, now.y)
+            * Transformation::scale(now.width / full.width)
+            * Transformation::translate(-full.x, -full.y);
+        renderer.with_layer(shown, |r| {
             r.fill_quad(
                 renderer::Quad {
-                    bounds: seen,
+                    bounds: now,
+                    border: iced::border::rounded(radius),
                     ..renderer::Quad::default()
                 },
-                cover.scale_alpha(1.0 - come),
+                cover.unwrap_or(Color::TRANSPARENT),
             );
+            r.with_transformation(small, |r| {
+                let visible = shown * small.inverse();
+                page.draw(child, r, theme, style, layout, away, &visible);
+            });
+        });
+        // the picture over its page, while that's too small to read
+        renderer.with_layer(shown, |r| {
+            art.stretched(now, radius, (1.0 - size * 1.1).max(0.0), r);
         });
     }
 

@@ -22,7 +22,7 @@ use iced::widget::{
     button, column, container, pick_list, responsive, row, scrollable, space, stack, text,
     text_input,
 };
-use iced::{Background, Border, Color, Element, Length, Padding};
+use iced::{Background, Border, Color, Element, Length, Padding, Size};
 
 use super::icon::{self, Icon};
 use super::images::Images;
@@ -32,12 +32,13 @@ use super::widgets;
 use super::{Job, Out};
 use crate::api::{self, Client, Item, Kind, Me, Missing, Mode, ServerLayout, Unauthorized};
 use crate::config::{Config, Entry, Hidden, Progress, Watchlist};
-use crate::iced_ui::motion;
+use crate::iced_ui::motion::{self, How, Leaving};
 use crate::sync::ListSync;
 use crate::ui::browse::{featured, maker, makers, next_up, play_items, shorten, shuffled, sort_by};
 use crate::ui::theme;
 use crate::ui::Action;
 use crate::util::{fmt_runtime, Waker};
+use art::{Placed, CLICKED};
 use cards::{Card, SIDE};
 
 /// The page's scrollable, put back at the top when another page opens.
@@ -76,18 +77,15 @@ struct Left {
     search: String,
     /// How far down it was.
     y: f32,
-    side: f32,
+    how: How,
     at: Instant,
 }
 
 impl View {
     /// Where `to` comes in from when both are in the menu: 1 from the right,
-    /// -1 from the left. 0: a page opened from this one, out of its picture.
+    /// -1 from the left.
     fn beside(&self, to: &View) -> Option<f32> {
         let menu = [View::Home, View::Movies, View::Series, View::Streaming];
-        if to.nested() {
-            return (*self != View::Admin).then_some(0.0);
-        }
         let at = |v: &View| menu.iter().position(|m| m == v);
         let (from, to) = (at(self)?, at(to)?);
         (from != to).then_some(if to > from { 1.0 } else { -1.0 })
@@ -245,7 +243,6 @@ pub const NARROW_BAR: f32 = 1200.0;
 const SMALL_BAR: f32 = 900.0;
 
 /// A page Back returns to, the way it was left.
-#[derive(Clone, Debug)]
 struct Place {
     view: View,
     search: String,
@@ -253,6 +250,9 @@ struct Place {
     tab: Tab,
     y: f32,
     rows: std::collections::HashMap<String, f32>,
+    /// The picture that opened the next page, and how big this page was then.
+    picture: Option<Placed>,
+    size: Size,
 }
 
 pub struct Library {
@@ -296,7 +296,7 @@ pub struct Library {
     /// The same for the page being drawn: one on its way out has its own.
     drawn_y: std::cell::Cell<f32>,
     left: Option<Left>,
-    page_h: std::cell::Cell<f32>,
+    page_size: std::cell::Cell<Size>,
     /// Something was just clicked: tick at once for what it started.
     poked: bool,
     /// How far each row is scrolled, by its scrollable id.
@@ -374,7 +374,7 @@ impl Library {
             page_y: 0.0,
             drawn_y: std::cell::Cell::new(0.0),
             left: None,
-            page_h: std::cell::Cell::new(1200.0),
+            page_size: std::cell::Cell::new(Size::new(1280.0, 1200.0)),
             poked: false,
             row_offsets: std::collections::HashMap::new(),
             row_over: None,
@@ -491,7 +491,7 @@ impl Library {
     /// those near what shows are made. A screen to spare on each side covers
     /// what `top` is off by, and scrolling.
     pub(super) fn hot_near(&self, top: f32) -> cards::Hot<'_> {
-        let h = self.page_h.get();
+        let h = self.page_size.get().height;
         let y = self.drawn_y.get() - top;
         cards::Hot {
             near: Some((y - h, y + 2.0 * h)),
@@ -508,6 +508,8 @@ impl Library {
             tab: self.tab,
             y: self.page_y,
             rows: self.row_offsets.clone(),
+            picture: None,
+            size: self.page_size.get(),
         }
     }
 
@@ -526,9 +528,12 @@ impl Library {
         if v == self.view && self.search.is_empty() {
             return Out::None;
         }
+        let title = matches!(v, View::Details(_) | View::Episode(..)) && self.view != View::Admin;
+        let picture = CLICKED.take().filter(|_| title);
         if v.nested() {
             // from search results too, also those over this very page
-            let here = self.place();
+            let mut here = self.place();
+            here.picture.clone_from(&picture);
             self.history.push(here);
             if let View::Details(_) = v {
                 self.season = usize::MAX;
@@ -538,17 +543,17 @@ impl Library {
             self.history.clear();
         }
         self.ahead.clear(); // a new page: nothing to go forward to
-        let side = self.view.beside(&v);
-        let side = side.filter(|s| *s == 0.0 || self.search.is_empty());
+        let side = self.view.beside(&v).filter(|_| self.search.is_empty());
+        let how = picture.map(How::Grow).or(side.map(How::Side));
         let (from, y) = (std::mem::replace(&mut self.view, v), self.page_y);
         self.details_work();
         let search = std::mem::take(&mut self.search);
         let out = self.arrive();
-        self.left = side.map(|side| Left {
+        self.left = how.map(|how| Left {
             view: from,
             search,
             y,
-            side,
+            how,
             at: Instant::now(),
         });
         out
@@ -561,12 +566,28 @@ impl Library {
         self.card_menu = None;
         let to = self.history.pop();
         let to_view = to.as_ref().map_or(View::Home, |p| p.view.clone());
-        self.ahead.push(std::mem::replace(&mut self.view, to_view));
+        let (from, y) = (std::mem::replace(&mut self.view, to_view), self.page_y);
+        self.ahead.push(from.clone());
         let top = self.arrive();
         let Some(p) = to else {
             return top;
         };
-        (self.search, self.season, self.tab) = (p.search, p.season, p.tab);
+        self.search = p.search;
+        if self.view.nested() {
+            // elsewhere they don't matter, and the series that shrinks away keeps its own
+            (self.season, self.tab) = (p.season, p.tab);
+        }
+        // the same banner as when it was clicked
+        self.hero_since = Instant::now();
+        // in a window of another size the picture is somewhere else
+        let picture = p.picture.filter(|_| p.size == self.page_size.get());
+        self.left = picture.map(|picture| Left {
+            view: from,
+            search: String::new(),
+            y,
+            how: How::Shrink(picture),
+            at: Instant::now(),
+        });
         if !self.search.is_empty() {
             self.found = self.discover.search(Waker::none(), &self.search);
         }
@@ -607,6 +628,7 @@ impl Library {
     pub fn key_back(&mut self) -> Out {
         if !self.search.is_empty() {
             self.search.clear();
+            self.left = None;
             return Out::Top(PAGE);
         }
         // inside the admin page, its own sections first, then out of it
@@ -845,6 +867,7 @@ impl Library {
             Msg::Search(s) => {
                 let was = self.search.trim().is_empty();
                 self.search = s;
+                self.left = None;
                 self.hovered = None;
                 // start the wait for typing to pause, so ticks come quickly
                 self.found = self.discover.search(Waker::none(), &self.search);
@@ -999,6 +1022,7 @@ impl Library {
             return Out::None;
         }
         self.search.clear();
+        self.left = None;
         Out::Top(PAGE)
     }
 
@@ -1224,7 +1248,7 @@ impl Library {
         responsive(move |size| {
             let left = if admin { 220.0 } else { 0.0 } + if side_nav { 216.0 } else { 0.0 };
             let w = size.width - left;
-            self.page_h.set(size.height);
+            self.page_size.set(size);
             let searching = !self.search.trim().is_empty();
             let scrolls = |page| {
                 scrollable(column![page, space().height(40)])
@@ -1235,9 +1259,10 @@ impl Library {
                     .style(scroll_style)
             };
             // the page that's on its way out, as it was scrolled
-            let left = self.left.as_ref().filter(|l| {
-                !crate::iced_ui::ease::still() && !searching && l.at.elapsed() < motion::OPEN * 2
-            });
+            let left = self
+                .left
+                .as_ref()
+                .filter(|l| !crate::iced_ui::ease::still() && l.at.elapsed() < motion::OPEN * 2);
             let leaving = left.map(|l| {
                 self.drawn_y.set(l.y);
                 let page = if l.search.trim().is_empty() {
@@ -1245,7 +1270,10 @@ impl Library {
                 } else {
                     self.search_page(lib, &l.search, env, w)
                 };
-                (scrolls(page).into(), l.side)
+                Leaving {
+                    page: scrolls(page).into(),
+                    how: l.how.clone(),
+                }
             });
             self.drawn_y.set(self.page_y);
             let page = scrolls(if searching {
@@ -2029,7 +2057,7 @@ mod tests {
         assert_eq!(View::Home.beside(&View::Series), Some(1.0));
         assert_eq!(View::Streaming.beside(&View::Movies), Some(-1.0));
         assert_eq!(View::Movies.beside(&View::Movies), None);
-        assert_eq!(View::Home.beside(&View::Details("x".into())), Some(0.0));
+        assert_eq!(View::Home.beside(&View::Details("x".into())), None);
     }
 
     #[test]
