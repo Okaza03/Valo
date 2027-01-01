@@ -19,6 +19,7 @@ mod profiles;
 mod seekbar;
 mod setup;
 mod spaced;
+mod splash;
 mod style;
 mod video;
 mod watch;
@@ -204,7 +205,7 @@ struct App {
     /// Settings is open.
     settings: bool,
     /// The wordmark over the window after signing in.
-    splash: Option<dialogs::Splash>,
+    splash: Option<splash::Splash>,
     /// The desktop is set to light (for the System theme).
     system_light: bool,
 }
@@ -833,7 +834,7 @@ impl App {
     ) {
         self.images.set_client(Some(client.clone()));
         self.stage = Stage::Library(Box::new(Library::new(client, user, profile)));
-        self.splash = Some(dialogs::Splash::new());
+        self.splash = Some(splash::Splash::new());
     }
 
     /// "Who's watching?" for a signed-in `client`; straight to the library
