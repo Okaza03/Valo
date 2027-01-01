@@ -73,6 +73,11 @@ export class Model {
     this.listeners.forEach(f => f());
   }
 
+  togglePotato() {
+    prefs.potato = !prefs.potato;
+    this.changed();
+  }
+
   get screen() {
     return this.stack[this.stack.length - 1];
   }

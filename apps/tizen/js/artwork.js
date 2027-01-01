@@ -4,6 +4,7 @@
 // and closes the app. So one at a time a picture is loaded, drawn at the size
 // it shows at, and only that is kept: some 20 kB.
 import { rect, rem } from "./focus.js";
+import { prefs } from "./store.js";
 
 /** Nothing is loaded until the remote has rested this long: a held key passes many cards. */
 const SETTLE_MS = 250;
@@ -20,7 +21,8 @@ let movedAt = 0, timer = null;
 
 /** An <img> showing `src` at `width` rem; `type` is "image/png" for one that's see-through. */
 export function picture(img, src, width, type) {
-  const w = Math.round(rem(width));
+  // potato mode: half the pixels
+  const w = Math.round(rem(width) * (prefs.potato ? 0.7 : 1));
   // TMDB has its artwork in smaller sizes too
   if (w <= 1280) src = src.replace("//image.tmdb.org/t/p/original/", "//image.tmdb.org/t/p/" + (w <= 342 ? "w342" : w <= 780 ? "w780" : "w1280") + "/");
   const job = { img, src, w, type: type || "image/jpeg", key: w + " " + src, xhr: null };

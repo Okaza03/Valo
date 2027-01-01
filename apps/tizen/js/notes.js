@@ -10,6 +10,9 @@ const NOTES = [
     ["Cast and more", "Details pages show the cast and crew: open anyone to see everything they've been in."],
     ["Your profile", "Profile in the top-right menu has your watching stats and the devices you're signed in on. Profiles can be added and changed under Who's watching."],
   ]],
+  ["0.17.0", [
+    ["Potato mode", "Makes Valo plainer and lighter, for TVs that struggle. It's a switch in Settings, in the top-right menu."],
+  ]],
 ];
 
 /** Whether version `a` is newer than `b` ("0.15.0"). */

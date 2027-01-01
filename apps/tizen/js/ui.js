@@ -4,6 +4,7 @@ import { h, button, card, scroller } from "./dom.js";
 import { cardRow, cardHeight, emptyRows, fillRows } from "./rows.js";
 import { inProgress, fraction, subOf } from "./model.js";
 import { isRemote } from "./discover.js";
+import { prefs } from "./store.js";
 import { focus, focusKey, focused, saveScroll, restoreScroll, move, topLayer } from "./focus.js";
 
 /**
@@ -271,6 +272,19 @@ export function field(k, get, set, opts) {
   return h("div", null, o.label ? h("div", { class: "field-label mono" }, o.label) : null, box);
 }
 
+/** The profile menu's Settings. */
+function settings(model) {
+  const box = modal(560, () => [
+    h("h1", null, "Settings"),
+    h("div", { k: "potato", class: "setting", onclick: () => { model.togglePotato(); box.draw(); } },
+      h("div", { class: "text" },
+        h("b", null, "Potato mode"),
+        h("div", { class: "desc" }, "Plainer and lighter, for TVs that struggle.")),
+      h("div", { class: "switch" + (prefs.potato ? " on" : "") }, h("div"))),
+    h("div", { class: "btns" }, button("ok", "Close", () => box.close())),
+  ], "potato");
+}
+
 /** The top bar: the server's name, the tabs, and the profile menu. */
 export function topBar(model, current) {
   let name = ((model.client && model.client.name) || "Valo").toUpperCase();
@@ -282,6 +296,7 @@ export function topBar(model, current) {
       { text: "Profile", onclick: () => model.push({ name: "profile" }) },
       null,
       { text: "Refresh library", onclick: () => model.loadLibrary() },
+      { text: "Settings", onclick: () => settings(model) },
       { text: "Change server", onclick: () => model.changeServer() },
       model.profile || model.client.token ? null : undefined,
       model.profile ? { text: "Switch profile", onclick: () => model.switchProfile() } : undefined,

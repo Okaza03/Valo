@@ -29,6 +29,9 @@ export const prefs = {
   /** Subtitles in this language are turned on by themselves; null = off. */
   get subtitleLanguage() { return load("subtitleLanguage", null); },
   set subtitleLanguage(v) { store("subtitleLanguage", v); },
+  /** Potato mode: plainer and lighter, for TVs that struggle. */
+  get potato() { return load("potato", false); },
+  set potato(v) { store("potato", v); },
   /** The last version whose "What's new" was shown. */
   get seenVersion() { return load("seenVersion", null); },
   set seenVersion(v) { store("seenVersion", v); },

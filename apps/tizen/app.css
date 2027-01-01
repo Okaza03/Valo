@@ -357,3 +357,25 @@ input.field { outline: none; }
 .device { display: flex; align-items: center; padding: 10rem 0; border-top: 1rem solid var(--line); }
 .tile .sq.add { background: var(--surface); color: var(--muted); }
 .ages > .btn { padding: 0 12rem; margin-right: 8rem; }
+
+/* a setting and its switch */
+.setting { display: flex; align-items: center; margin: 0 -12rem; padding: 12rem; border-radius: 4rem; font-size: 17rem; }
+.setting .text { flex: 1; }
+.setting .desc { font-size: 14rem; color: var(--muted); }
+.setting:focus { background: #fff; color: var(--ink); }
+.setting:focus .desc { color: #55575e; }
+.switch { width: 44rem; height: 24rem; padding: 3rem; border-radius: 12rem; background: var(--line-hi); }
+.switch div { width: 18rem; height: 18rem; border-radius: 50%; background: #fff; }
+.switch.on { background: var(--accent); }
+.switch.on div { margin-left: 20rem; }
+
+/* ---------------------------------------------------------- potato mode */
+
+/* plainer and lighter (Settings): no backdrop, glow, growing or gliding */
+.potato .backdrop { display: none; }
+.potato .btn, .potato .tab, .potato .avatar, .potato .track, .potato .tile .sq,
+.potato .player .top, .potato .player .bottom { transition: none; }
+.potato .btn:focus, .potato .tab:focus { transform: none; box-shadow: none; }
+.potato .card:focus .art, .potato .tile:focus .sq { transform: none; }
+.potato .avatar:focus { transform: none; box-shadow: 0 0 0 2rem #fff; }
+.potato .seek .track:focus .knob { box-shadow: none; }
