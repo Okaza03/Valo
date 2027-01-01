@@ -337,8 +337,8 @@ impl Library {
                 .push(
                     mouse_area(line)
                         .on_press(Msg::Play(item.id.clone(), Some(ep.id.clone()), false))
-                        .on_enter(Msg::Hover(Some(hk)))
-                        .on_exit(Msg::Hover(None))
+                        .on_enter(Msg::Hover(hk.clone(), true))
+                        .on_exit(Msg::Hover(hk, false))
                         .interaction(iced::mouse::Interaction::Pointer),
                 )
                 .push(super::details::hline());
@@ -431,8 +431,8 @@ impl Library {
         }
         let player = mouse_area(stack(player).width(w).height(h))
             .on_press(Msg::Play(item.id.clone(), None, false))
-            .on_enter(Msg::Hover(Some("watch-player".into())))
-            .on_exit(Msg::Hover(None))
+            .on_enter(Msg::Hover("watch-player".into(), true))
+            .on_exit(Msg::Hover("watch-player".into(), false))
             .interaction(iced::mouse::Interaction::Pointer);
 
         // the "channel" line: the server, then the buttons
@@ -617,8 +617,8 @@ impl Library {
             });
         mouse_area(frame)
             .on_press(msg)
-            .on_enter(Msg::Hover(Some(key)))
-            .on_exit(Msg::Hover(None))
+            .on_enter(Msg::Hover(key.clone(), true))
+            .on_exit(Msg::Hover(key, false))
             .interaction(iced::mouse::Interaction::Pointer)
             .into()
     }

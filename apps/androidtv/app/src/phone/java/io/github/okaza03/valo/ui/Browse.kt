@@ -3,6 +3,7 @@
 // results (the server's titles, then the addons').
 package io.github.okaza03.valo.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -121,6 +122,10 @@ fun MiniCast(model: AppModel, cast: Caster) {
 fun LibraryPage(model: AppModel, lib: Library, page: @Composable () -> Unit) {
     var searching by remember { mutableStateOf(model.query.isNotEmpty()) }
     if (model.query.isNotEmpty()) searching = true
+    BackHandler(searching) {
+        model.search("")
+        searching = false
+    }
     Column(Modifier.fillMaxSize()) {
         if (searching) {
             SearchBar(model) { searching = false }

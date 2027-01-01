@@ -957,9 +957,16 @@ pub struct Splash {
 impl Splash {
     pub fn new() -> Self {
         let png = include_bytes!("../../assets/valo-text-white.png");
-        let img = ::image::load_from_memory(png)
+        let mut img = ::image::load_from_memory(png)
             .expect("bundled wordmark is a valid PNG")
             .into_rgba8();
+        if theme::pal().light {
+            // dark on the light page
+            let t = theme::TEXT();
+            for p in img.pixels_mut() {
+                p.0 = [t.r(), t.g(), t.b(), p.0[3]];
+            }
+        }
         let (w, h) = img.dimensions();
         Self {
             start: Instant::now(),

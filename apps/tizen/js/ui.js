@@ -5,6 +5,7 @@ import { cardRow, cardHeight, emptyRows, fillRows } from "./rows.js";
 import { inProgress, fraction, subOf } from "./model.js";
 import { isRemote } from "./discover.js";
 import { prefs } from "./store.js";
+import { resume } from "./artwork.js";
 import { focus, focusKey, focused, saveScroll, restoreScroll, move, topLayer } from "./focus.js";
 
 /**
@@ -48,6 +49,7 @@ export class Page {
     if (topLayer() === this.el) focusKey(this.lastKey, this.firstKey());
     if (this.afterFocus) this.afterFocus();
     fillRows(this.el);
+    resume(this.el);
   }
 
   update() {

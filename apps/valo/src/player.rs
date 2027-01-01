@@ -73,6 +73,8 @@ enum Cmd {
 struct Shared {
     vq: Mutex<VecDeque<VFrame>>,
     eof: AtomicBool,
+    /// Reading stopped before the end: the connection was lost, or the file is damaged.
+    failed: AtomicBool,
     quit: AtomicBool,
     preview: AtomicBool,
     base: AtomicU64, // f64 bits: media time at audio-clock zero
@@ -87,6 +89,7 @@ impl Shared {
         Self {
             vq: Mutex::new(VecDeque::new()),
             eof: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
             quit: AtomicBool::new(false),
             preview: AtomicBool::new(false),
             base: AtomicU64::new(0f64.to_bits()),
@@ -173,6 +176,7 @@ impl Player {
         self.sh.vq.lock().unwrap().clear();
         self.sh.preview.store(true, Relaxed);
         self.sh.eof.store(false, Relaxed);
+        self.sh.failed.store(false, Relaxed);
         let _ = self.tx.send(Cmd::Seek(t));
     }
 
@@ -211,10 +215,17 @@ impl Player {
     }
 
     pub fn finished(&self) -> bool {
-        self.sh.eof.load(Relaxed) && {
-            let q = self.sh.vq.lock().unwrap();
-            q.is_empty() || (self.meta.has_audio && self.audio.buffered_secs() < 0.02)
-        }
+        self.sh.eof.load(Relaxed) && self.played_out()
+    }
+
+    /// Reading broke off before the end, and what was read has played.
+    pub fn lost(&self) -> bool {
+        self.sh.failed.load(Relaxed) && self.played_out()
+    }
+
+    fn played_out(&self) -> bool {
+        let q = self.sh.vq.lock().unwrap();
+        q.is_empty() || (self.meta.has_audio && self.audio.buffered_secs() < 0.02)
     }
 }
 
@@ -275,7 +286,7 @@ fn decode_thread(
             }));
             if let Err(e) = d.run(&sh, &audio, &rx) {
                 eprintln!("decoder stopped: {e:#}");
-                sh.eof.store(true, Relaxed);
+                sh.failed.store(true, Relaxed);
             }
         }
     }
@@ -308,6 +319,16 @@ fn fit(w: u32, h: u32, max_w: u32) -> (u32, u32) {
 
 fn secs(pts: i64, tb: Rational) -> f64 {
     pts as f64 * tb.numerator() as f64 / tb.denominator() as f64
+}
+
+/// Whether "end of file" was really the connection breaking: demuxers report
+/// both the same way, and only the I/O layer below knows which it was.
+fn read_failed(ictx: &ffmpeg::format::context::Input) -> bool {
+    // SAFETY: reads a field of the live context; `pb` is null for some formats
+    unsafe {
+        let pb = (*ictx.as_ptr()).pb;
+        !pb.is_null() && (*pb).error < 0 && (*pb).error != ffmpeg::sys::AVERROR_EOF
+    }
 }
 
 unsafe extern "C" fn interrupted(opaque: *mut c_void) -> c_int {
@@ -490,16 +511,24 @@ impl Decoder {
         let mut skip_until = 0.0;
         let mut drained = false;
         let mut ended = false; // everything is read, not all of it decoded
+        let mut failed = false; // … because reading broke off
         let mut errors = 0;
         while !sh.quit.load(Relaxed) {
-            while let Ok(Cmd::Seek(t)) = rx.try_recv() {
+            // only the newest of several quick skips
+            let mut next = rx.try_iter().last();
+            while let Some(Cmd::Seek(t)) = next {
                 let ts = (t * 1e6) as i64;
-                if self.ictx.seek(ts, i64::MIN..ts).is_ok() {
+                let sought = self.ictx.seek(ts, i64::MIN..ts).is_ok();
+                if sought {
                     self.vdec.flush();
                     if let Some(a) = self.audio.as_mut() {
                         a.dec.flush();
                     }
                     self.held.clear();
+                }
+                // another came during this one: its time is on the clock already
+                next = rx.try_iter().last();
+                if sought && next.is_none() {
                     sh.vq.lock().unwrap().clear();
                     audio.reset();
                     sh.set_base(t);
@@ -507,7 +536,10 @@ impl Decoder {
                     self.need_base = false;
                     drained = false;
                     ended = false;
+                    errors = 0;
+                    failed = false;
                     sh.eof.store(false, Relaxed);
+                    sh.failed.store(false, Relaxed);
                 }
             }
             if drained {
@@ -524,7 +556,7 @@ impl Decoder {
                     let _ = self.vdec.send_eof();
                     self.drain_video(sh, skip_until)?;
                     drained = true;
-                    sh.eof.store(true, Relaxed);
+                    if failed { &sh.failed } else { &sh.eof }.store(true, Relaxed);
                     continue;
                 }
             }
@@ -559,6 +591,7 @@ impl Decoder {
                     }
                     self.drain_audio(audio, skip_until)?;
                     ended = true;
+                    failed = read_failed(&self.ictx);
                 }
                 Err(e) => {
                     errors += 1;
@@ -566,7 +599,7 @@ impl Decoder {
                         // ~2s of nothing but errors: the stream is gone
                         eprintln!("giving up on stream: {e}");
                         drained = true;
-                        sh.eof.store(true, Relaxed);
+                        sh.failed.store(true, Relaxed);
                     }
                     thread::sleep(Duration::from_millis(5));
                 }
@@ -750,6 +783,70 @@ mod tests {
         );
         drop(p);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A server that goes away halfway: that's not the end of the film.
+    #[test]
+    fn a_lost_connection_isnt_the_end() {
+        use std::io::{Read, Write};
+        let dir = std::env::temp_dir().join(format!("valo-lost-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let clip = dir.join("clip.mkv");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi"])
+            .args(["-i", "testsrc=size=640x360:rate=24", "-t", "20"])
+            .args(["-c:v", "libx264"])
+            .arg(&clip)
+            .status();
+        if !made.is_ok_and(|s| s.success()) {
+            eprintln!("no ffmpeg with libx264 here; skipping");
+            return;
+        }
+        let bytes = std::fs::read(&clip).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+        for whole in [true, false] {
+            let bytes = bytes.clone();
+            let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/clip.mkv", server.local_addr().unwrap());
+            thread::spawn(move || {
+                let half = bytes.len() / 2;
+                while let Ok((mut c, _)) = server.accept() {
+                    let mut buf = [0; 4096];
+                    let n = c.read(&mut buf).unwrap_or(0);
+                    let ask = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                    let from: usize = ask
+                        .split("range: bytes=")
+                        .nth(1)
+                        .and_then(|r| r.split('-').next()?.parse().ok())
+                        .unwrap_or(0);
+                    if !whole && from >= half && from < bytes.len() - 20_000 {
+                        continue; // gone; the index at the end still opens
+                    }
+                    let end = if whole || from >= half {
+                        bytes.len()
+                    } else {
+                        half
+                    };
+                    let _ = write!(
+                        c,
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {from}-{}/{}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                        bytes.len() - from,
+                        bytes.len() - 1,
+                        bytes.len()
+                    );
+                    let _ = c.write_all(&bytes[from..end]);
+                }
+            });
+            let audio = Arc::new(AudioShared::new(false, 48000));
+            let mut p = Player::open(&Source::Url { url, auth: None }, audio, false).unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(60);
+            while !p.lost() && !p.finished() && std::time::Instant::now() < deadline {
+                p.tick(0.1);
+                p.take_frame();
+                thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!((p.finished(), p.lost()), (whole, !whole));
+        }
     }
 
     /// With hardware decoding asked for, frames still come: from the GPU

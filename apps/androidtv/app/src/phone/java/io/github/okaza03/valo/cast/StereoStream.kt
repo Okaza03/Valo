@@ -453,6 +453,7 @@ fun writeStereo(source: ServerFile, startUs: Long, out: OutputStream, toH264: Bo
         if (ahead.isEmpty()) throw IOException("no video at this position")
         // an open GOP shows a few frames before its keyframe
         val base = ahead.min()
+        onStart(base)
         // The muxer starts each track's clock at zero and the video shows late, so the
         // sound has to begin that much earlier in the film to stay in step with it.
         val soundFrom = if (toH264) base else base - reorderDelayUs(ahead)
@@ -474,7 +475,6 @@ fun writeStereo(source: ServerFile, startUs: Long, out: OutputStream, toH264: Bo
         // film from the keyframe up to it would play silent (#67).
         ex.selectTrack(audio)
         ex.seekTo(ahead.first(), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-        onStart(base)
 
         val rate = formats[audio].getInteger(MediaFormat.KEY_SAMPLE_RATE)
         val muxer = FragmentedMp4Muxer.Builder(out).setFragmentDurationMs(FRAGMENT_MS).setSampleCopyingEnabled(true).build()

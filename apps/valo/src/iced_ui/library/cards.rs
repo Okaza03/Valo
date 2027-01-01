@@ -470,8 +470,8 @@ pub fn card_at<'a>(
         crate::iced_ui::grow::grow(stack(layers).width(w).height(h), grow).into();
     let art_area = mouse_area(art_area)
         .on_press(click)
-        .on_enter(Msg::Hover(Some(key)))
-        .on_exit(Msg::Hover(None))
+        .on_enter(Msg::Hover(key.clone(), true))
+        .on_exit(Msg::Hover(key, false))
         .interaction(iced::mouse::Interaction::Pointer);
     let art_area: Element<Msg> = if wide || words != TileText::Below {
         art_area.into()
@@ -696,8 +696,8 @@ pub fn row_of<'a>(
                 .bottom((14.0 - rise).max(0.0))
         ),
         mouse_area(stack(layers).width(Length::Fill).height(h + rise))
-            .on_enter(Msg::RowOver(Some(key)))
-            .on_exit(Msg::RowOver(None)),
+            .on_enter(Msg::RowOver(key.clone(), true))
+            .on_exit(Msg::RowOver(key, false)),
         space().height(8),
     ]
     .into()

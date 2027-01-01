@@ -241,12 +241,18 @@ impl Images {
         self.cache.get(url, v)
     }
 
-    /// Its `v` copy couldn't be downloaded or decoded: show a stand-in for good.
+    /// Its `v` copy couldn't be downloaded or decoded: show a stand-in.
     pub fn failed(&self, url: &str, v: Variant) -> bool {
         matches!(
             self.cache.map.borrow().get(&(url.to_owned(), v)),
             Some(State::Failed)
         )
+    }
+
+    /// Ask again for what couldn't be loaded, next time it's drawn.
+    pub fn retry_failed(&self) {
+        let mut map = self.cache.map.borrow_mut();
+        map.retain(|_, s| !matches!(s, State::Failed));
     }
 
     /// Drop every copy of `url`, so it's downloaded again (after it changed
