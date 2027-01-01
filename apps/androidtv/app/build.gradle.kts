@@ -86,7 +86,7 @@ android {
 
 dependencies {
     val media3 = "1.11.1"
-    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.ui:ui")
@@ -94,14 +94,14 @@ dependencies {
     "phoneImplementation"("androidx.compose.material3:material3")
     // the Cast button, and playing on a Chromecast or Google TV
     "phoneImplementation"("com.google.android.gms:play-services-cast-framework:23.0.0")
-    "phoneImplementation"("androidx.mediarouter:mediarouter:1.9.0")
+    "phoneImplementation"("androidx.mediarouter:mediarouter:1.9.1")
     "phoneImplementation"("androidx.appcompat:appcompat:1.8.0")
     // surround sound as stereo, for Chromecasts that won't take it (StereoStream.kt)
     "phoneImplementation"("androidx.media3:media3-muxer:$media3")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
-    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.core:core-ktx:1.20.0")
 
     implementation("androidx.media3:media3-exoplayer:$media3")
     // subtitle files are parsed and drawn by the app, so their timing can move
@@ -110,8 +110,8 @@ dependencies {
     implementation("androidx.media3:media3-ui:$media3")
 
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
-    implementation("io.coil-kt.coil3:coil-compose:3.6.3")
-    implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
+    implementation("io.coil-kt.coil3:coil-compose:3.7.0")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
