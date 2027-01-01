@@ -1245,17 +1245,13 @@ impl Library {
             if side_nav {
                 page = row![self.nav_sidebar(env), page].into();
             }
-            if self.card_menu.is_some() {
-                // a click outside the open menu closes it
-                stack![
-                    page,
-                    iced::widget::mouse_area(space().width(Length::Fill).height(Length::Fill))
-                        .on_press(Msg::CardMenu(None)),
-                ]
-                .into()
-            } else {
-                page
-            }
+            // a click outside the open menu closes it; always a stack, so that
+            // the page keeps its place
+            let outside = self.card_menu.is_some().then(|| {
+                iced::widget::mouse_area(space().width(Length::Fill).height(Length::Fill))
+                    .on_press(Msg::CardMenu(None))
+            });
+            stack![page, outside].into()
         })
         .into()
     }

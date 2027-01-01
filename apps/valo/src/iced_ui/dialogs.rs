@@ -131,11 +131,10 @@ pub fn resolved(m: Mode, system_light: bool) -> Mode {
 
 // ------------------------------------------------------------- the frame
 
-/// A dialog over `page`: the page darkened, the dialog in the middle,
-/// `width` wide at most, scrolling when it's taller than the window
-///. A click outside sends `close`.
+/// A dialog to stack on the page: the page darkened, the dialog in the middle,
+/// `width` wide at most, scrolling when it's taller than the window.
+/// A click outside sends `close`.
 pub fn modal<'a, M: Clone + 'a>(
-    page: Element<'a, M>,
     content: Element<'a, M>,
     width: f32,
     window: Size,
@@ -168,7 +167,6 @@ pub fn modal<'a, M: Clone + 'a>(
             ..container::Style::default()
         });
     stack![
-        page,
         mouse_area(
             container(space())
                 .width(Length::Fill)

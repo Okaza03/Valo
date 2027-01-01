@@ -1193,7 +1193,9 @@ impl App {
 
     /// `page` with the open dialog, the update notice and the splash over it.
     fn with_dialogs<'a>(&'a self, page: Element<'a, Message>) -> Element<'a, Message> {
-        let mut page = page;
+        // always a stack: in and out of one, the page would start over (its
+        // scrolling, its slide in)
+        let mut all = iced::widget::stack![page];
         if let Some(m) = self.modal() {
             let conn = self.conn();
             let (content, width) = match m {
@@ -1208,13 +1210,12 @@ impl App {
                 Modal::WhatsNew => (dialogs::whats_new(&self.cfg.seen_version), 460.0),
                 Modal::MacExperimental => (dialogs::mac_experimental(), 460.0),
             };
-            page = dialogs::modal(
-                page,
+            all = all.push(dialogs::modal(
                 content.map(Message::Dialog),
                 width,
                 self.size,
                 Message::Dialog(dialogs::Msg::Close),
-            );
+            ));
         }
         if let (None, Stage::Library(l)) = (self.modal(), &self.stage) {
             let env = library::Env {
@@ -1223,23 +1224,21 @@ impl App {
                 cfg: &self.cfg,
             };
             if let Some((content, width, close)) = l.popup(env) {
-                page = dialogs::modal(
-                    page,
+                all = all.push(dialogs::modal(
                     content.map(Message::Library),
                     width,
                     self.size,
                     Message::Library(close),
-                );
+                ));
             }
         }
         if let Some(t) = self.updates.toast() {
-            page = iced::widget::stack![page, dialogs::toast(&t, spin_secs()).map(Message::Dialog)]
-                .into();
+            all = all.push(dialogs::toast(&t, spin_secs()).map(Message::Dialog));
         }
         if let Some(sp) = &self.splash {
-            page = iced::widget::stack![page, sp.view(self.size, Message::Swallow)].into();
+            all = all.push(sp.view(self.size, Message::Swallow));
         }
-        page
+        all.into()
     }
 
     /// The title bar, the current screen, and the status line.
@@ -1315,19 +1314,17 @@ impl App {
                 None,
             ),
         };
-        let page: Element<Message> = column![
+        let page = column![
             bar,
             body,
             chrome::status_bar(left, right, self.size.width, refresh, self.update_button())
-        ]
-        .into();
-        match &self.stage {
-            Stage::Library(l) => match l.menu_overlay(self.size.width) {
-                Some(menu) => iced::widget::stack![page, menu.map(Message::Library)].into(),
-                None => page,
-            },
-            _ => page,
-        }
+        ];
+        let menu = match &self.stage {
+            Stage::Library(l) => l.menu_overlay(self.size.width),
+            _ => None,
+        };
+        // always a stack, as in `with_dialogs`
+        iced::widget::stack![page, menu.map(|m| m.map(Message::Library))].into()
     }
 }
 
