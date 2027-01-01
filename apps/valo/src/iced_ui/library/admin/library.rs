@@ -256,7 +256,7 @@ impl State {
     }
 
     /// `all`: every title we know, to open one by id.
-    pub fn update(&mut self, m: Msg, client: &Client, all: &[Item]) -> Option<JobFn> {
+    pub fn update(&mut self, m: Msg, client: &Client, all: &[&Item]) -> Option<JobFn> {
         match m {
             Msg::Kind(k) => self.kind = k,
             Msg::Search(s) => self.search = s,

@@ -982,7 +982,7 @@ impl Library {
                 .align_y(Vertical::Center),
             );
         }
-        let (label, resume) = play_label(item, env.progress, &|i| self.key(i));
+        let (label, resume) = play_label(item, env.progress, &|i| self.key(i), env.cfg.resume);
         let label = if label == "Play" {
             "Play movie".to_owned()
         } else {
@@ -1372,7 +1372,7 @@ impl Library {
                 ))
                 .push(gap(18.0));
         }
-        let (label, _) = play_label(item, env.progress, &|i| self.key(i));
+        let (label, _) = play_label(item, env.progress, &|i| self.key(i), env.cfg.resume);
         let (ic, colors) = play_look(item, (PRIMARY(), INK()));
         let mut buttons = row![
             fill_button(

@@ -90,8 +90,8 @@ impl Library {
         let bg = style::BG();
         let url = item.backdrop.as_deref().or(item.poster.as_deref());
         let mut layers: Vec<Element<'a, Msg>> = Vec::new();
-        if url.and_then(|u| env.images.get(u, Variant::Full)).is_some() {
-            layers.push(cards::art(env.images, url, &item.title, w, h, 0.0));
+        if url.is_some_and(|u| !env.images.failed(u, Variant::Full)) {
+            layers.push(cards::banner(env.images, url, &item.title, w, h, 0.0));
         } else {
             let col = c(crate::util::color_for(&item.title));
             layers.push(
@@ -166,7 +166,7 @@ impl Library {
                 .push(space().height(10))
                 .push(text(shorten(&item.overview, 240)).size(16));
         }
-        let (label, restart) = play_label(item, env.progress, &|i| self.key(i));
+        let (label, restart) = play_label(item, env.progress, &|i| self.key(i), env.cfg.resume);
         let mut buttons = row![widgets::button_with(
             widgets::Kind::Primary,
             &label,
@@ -258,7 +258,7 @@ impl Library {
         let bh = (bw * 0.36).clamp(240.0, 500.0);
         let paint = |it: &'a Item, dim: bool, aw: f32| -> Element<'a, Msg> {
             let url = it.backdrop.as_deref().or(it.poster.as_deref());
-            let art = cards::art(env.images, url, &it.title, aw, bh, rad);
+            let art = cards::banner(env.images, url, &it.title, aw, bh, rad);
             if !dim {
                 return art;
             }
@@ -312,7 +312,7 @@ impl Library {
             .push(space().height(6))
             .push(text(meta_line(item)).size(14).color(white(200)));
         if matches!(skin, Skin::Valo | Skin::Prime) {
-            let (label, _) = play_label(item, env.progress, &|i| self.key(i));
+            let (label, _) = play_label(item, env.progress, &|i| self.key(i), env.cfg.resume);
             words = words.push(space().height(14)).push(widgets::button_with(
                 widgets::Kind::Primary,
                 &label,

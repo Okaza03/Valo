@@ -65,7 +65,9 @@ impl Library {
 
     /// This page was opened from the Streaming tab.
     pub(super) fn came_from_streaming(&self) -> bool {
-        self.history.last() == Some(&View::Streaming)
+        self.history
+            .last()
+            .is_some_and(|p| p.view == View::Streaming && p.search.is_empty())
     }
 
     /// Cards for catalog titles: ours as usual, the addon's marked as not

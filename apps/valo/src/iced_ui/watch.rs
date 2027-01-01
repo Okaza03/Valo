@@ -1,6 +1,7 @@
 //! Full-window playback of a queue (an episode run, a movie, or local files):
 //! the Iced port of `ui::watch`. The playback logic is the same; the controls
 //! are laid out at the same spots, per the chosen style's player.
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -18,6 +19,7 @@ use iced::{
     Rectangle, Renderer, Size, Theme,
 };
 
+use super::ease::Ease;
 use super::icon::{self, Icon};
 use super::seekbar::{self, SeekBar};
 use super::style::{self, black, gray, white, BOLD, SANS};
@@ -44,6 +46,12 @@ const MENU_ROW: f32 = 34.0;
 const INFO_ROW: f32 = 24.0;
 /// How long the volume slider stays up after ↑/↓.
 const VOL_SHOW: Duration = Duration::from_secs(3);
+/// How long the controls take to fade in or out.
+const CONTROLS_FADE: Duration = Duration::from_millis(180);
+/// How long what a key did stays up, and how long skips keep adding up.
+const FLASH: Duration = Duration::from_millis(1200);
+/// With nothing to play for this long, the spinner shows.
+const STARVED_AFTER: Duration = Duration::from_millis(400);
 /// A click on the video waits this long for a second one (a double click
 /// toggles fullscreen) before it plays or pauses.
 const DOUBLE_CLICK: Duration = Duration::from_millis(300);
@@ -188,7 +196,14 @@ pub struct Watch {
     /// Seconds the subtitles are shifted: negative shows them earlier.
     sub_delay: f64,
     /// When the delay last changed, to show it for a moment.
-    delay_changed: Option<Instant>,
+    /// What a key just did ("+10 s"), over the picture for a moment.
+    flash: Option<(String, Instant)>,
+    /// The skips being added up in `flash`, in seconds.
+    skipped: f64,
+    /// Playback has had nothing to play since then.
+    starved: Option<Instant>,
+    /// How much of the controls shows: they fade in and out.
+    fade: Cell<Ease>,
     /// A click on the video waiting out the double-click window.
     click_at: Option<Instant>,
     /// The episode's intro, recap and credits, from its chapters.
@@ -247,7 +262,10 @@ impl Watch {
             addon_note: None,
             subs_chosen: false,
             sub_delay: 0.0,
-            delay_changed: None,
+            flash: None,
+            skipped: 0.0,
+            starved: None,
+            fade: Cell::new(Ease::new(1.0, CONTROLS_FADE)),
             click_at: None,
             markers: Vec::new(),
             auto_next: None,
@@ -413,6 +431,42 @@ impl Watch {
         }
     }
 
+    /// Draw the video at most this many screen pixels wide.
+    pub fn fit_video(&self, px: f32) {
+        if let Some(p) = &self.player {
+            p.fit(px as u32);
+        }
+    }
+
+    /// Say what a key did, for a moment.
+    fn flash(&mut self, what: String) {
+        self.flash = Some((what, Instant::now()));
+        self.skipped = 0.0;
+    }
+
+    /// Skip with a key: a run of them the same way adds up.
+    fn skip_key(&mut self, delta: f64) {
+        if self.player.is_none() {
+            return;
+        }
+        self.skip(delta);
+        let going = self
+            .flash
+            .as_ref()
+            .is_some_and(|(_, t)| t.elapsed() < FLASH);
+        let sum = if going && self.skipped * delta > 0.0 {
+            self.skipped + delta
+        } else {
+            delta
+        };
+        self.flash(format!(
+            "{}{} s",
+            if sum < 0.0 { "−" } else { "+" },
+            sum.abs()
+        ));
+        self.skipped = sum;
+    }
+
     fn has_next(&self) -> bool {
         self.current.is_some_and(|i| i + 1 < self.items.len())
     }
@@ -567,7 +621,8 @@ impl Watch {
                 } else {
                     ((self.sub_delay + d) * 10.0).round() / 10.0
                 };
-                self.delay_changed = Some(Instant::now());
+                let t = delay_text(self.sub_delay).replace("Timing: ", "");
+                self.flash(format!("Subtitles: {t}"));
             }
             Msg::Drag => out = Out::Drag,
             Msg::ToggleMaximize => out = Out::ToggleMaximize,
@@ -611,21 +666,34 @@ impl Watch {
         match (key.as_ref(), ch.as_deref()) {
             (_, Some("o")) if mods.command() => return self.update(Msg::OpenFiles, env),
             (Key::Named(Named::Space), _) => self.toggle_play(),
-            (Key::Named(Named::ArrowRight), _) => self.skip(step),
-            (Key::Named(Named::ArrowLeft), _) => self.skip(-step),
+            (Key::Named(Named::ArrowRight), _) => self.skip_key(step),
+            (Key::Named(Named::ArrowLeft), _) => self.skip_key(-step),
             (Key::Named(Named::ArrowUp), _) => {
                 env.cfg.volume = (env.cfg.volume + 0.05).min(1.0);
                 *env.muted = false; // like the slider
                 self.vol_key = Some(Instant::now());
+                self.flash(format!("Volume {:.0}%", env.cfg.volume * 100.0));
             }
             (Key::Named(Named::ArrowDown), _) => {
                 env.cfg.volume = (env.cfg.volume - 0.05).max(0.0);
                 self.vol_key = Some(Instant::now());
+                self.flash(format!("Volume {:.0}%", env.cfg.volume * 100.0));
             }
-            (_, Some("m")) => *env.muted = !*env.muted,
+            (_, Some("m")) => {
+                *env.muted = !*env.muted;
+                self.flash(if *env.muted { "Muted" } else { "Sound on" }.into());
+            }
             (_, Some("c")) if has_tracks => {
                 let t = self.subs_toggle_pick(env.cfg);
                 self.choose_subs(env.cfg, t);
+                self.flash(
+                    if t.is_some() {
+                        "Subtitles on"
+                    } else {
+                        "Subtitles off"
+                    }
+                    .into(),
+                );
             }
             // Z / X: subtitles earlier / later (Shift: a whole second)
             (_, Some("z")) if sub_on => {
@@ -739,6 +807,9 @@ impl Watch {
                 }));
             }
             finished = p.finished() && !p.paused;
+            self.starved = p
+                .starved()
+                .then(|| self.starved.unwrap_or_else(Instant::now));
         }
         // broken off: the place is kept, and nothing else starts by itself
         if self.player.as_ref().is_some_and(Player::lost) {
@@ -875,6 +946,11 @@ impl Watch {
         let pos = self.player.as_ref().map_or(0.0, Player::clock);
         let dur = self.player.as_ref().map_or(0.0, |p| p.meta.duration);
         let mut layers: Vec<Element<Msg>> = Vec::new();
+        // the app redraws the player all the time, so a step per drawing will do
+        let (t, mut fade) = (Instant::now(), self.fade.get());
+        fade.aim(if hide { 0.0 } else { 1.0 }, t);
+        self.fade.set(fade);
+        let shown = fade.at(t);
 
         // ---- the picture, or what's happening instead
         if let Some(f) = &self.frame {
@@ -889,9 +965,8 @@ impl Watch {
                 if let Some(t) = subs.at(pos - self.sub_delay) {
                     // above the controls while they're up
                     let mut base = dest.bottom().min(rect.bottom()) - dest.h * 0.06;
-                    if !hide {
-                        base = base.min(rect.bottom() - BOTTOM_H - 4.0);
-                    }
+                    let high = base.min(rect.bottom() - BOTTOM_H - 4.0);
+                    base += (high - base) * shown;
                     layers.push(
                         canvas(Subtitle {
                             text: t,
@@ -947,21 +1022,20 @@ impl Watch {
             ));
         }
 
-        // the new timing, for a moment after Z / X
-        if self
-            .delay_changed
-            .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
-        {
-            let label = format!(
-                "Subtitles: {}",
-                delay_text(self.sub_delay).replace("Timing: ", "")
-            );
+        // waiting for data: a turning circle, not just a frozen picture
+        if self.frame.is_some() && self.starved.is_some_and(|t| t.elapsed() > STARVED_AFTER) {
+            let t = self.started.elapsed().as_secs_f32();
+            layers.push(centered(icon::spinner(t, Color::WHITE, 48.0)));
+        }
+
+        // what a key just did
+        if let Some((label, _)) = self.flash.as_ref().filter(|(_, t)| t.elapsed() < FLASH) {
             layers.push(place(
                 rect.center_x(),
                 TOP_H + 24.0,
                 0.5,
                 0.5,
-                container(text(label).size(16).color(Color::WHITE))
+                container(text(label.clone()).size(16).color(Color::WHITE))
                     .padding([7, 14])
                     .style(|_| container::Style {
                         background: Some(Background::Color(black(170))),
@@ -971,18 +1045,16 @@ impl Watch {
             ));
         }
 
-        if !hide {
-            self.controls(&mut layers, rect, pos, dur, now);
+        if shown > 0.0 {
+            self.controls(&mut layers, rect, pos, dur, now, shown);
         }
         if let Some(pop) = self.popup(now.autoplay) {
             // right corner, above the timeline while it's up, else near the bottom
             let row_layout = theme::spec().player.layout == PlayerLayout::Row;
             let bottom = R::new(rect.x, rect.bottom() - BOTTOM_H, rect.w, BOTTOM_H);
-            let y = if hide {
-                rect.bottom() - 36.0
-            } else {
-                seek_y(bottom, row_layout) - 8.0 - seekbar::ABOVE - 14.0
-            };
+            let low = rect.bottom() - 36.0;
+            let high = seek_y(bottom, row_layout) - 8.0 - seekbar::ABOVE - 14.0;
+            let y = low + (high - low) * shown;
             layers.push(place(
                 rect.right() - 28.0,
                 y,
@@ -1091,7 +1163,11 @@ impl Watch {
         pos: f64,
         dur: f64,
         now: View,
+        // how much shows: 1, or less while they fade
+        alpha: f32,
     ) {
+        let ink = |col: Color| col.scale_alpha(alpha);
+        let narrow = rect.w < 900.0;
         let top = R::new(rect.x, rect.y, rect.w, TOP_H);
         let bottom = R::new(rect.x, rect.bottom() - BOTTOM_H, rect.w, BOTTOM_H);
         let shade = |r: R, down: bool| -> Element<'a, Msg> {
@@ -1100,7 +1176,8 @@ impl Watch {
                 image(shade_image(down))
                     .width(r.w)
                     .height(r.h)
-                    .content_fit(ContentFit::Fill),
+                    .content_fit(ContentFit::Fill)
+                    .opacity(alpha),
             )
         };
         layers.push(shade(R::new(top.x, top.y, top.w, TOP_H + 30.0), true));
@@ -1130,6 +1207,7 @@ impl Watch {
         layers.push(at(
             close_r,
             ctl(
+                alpha,
                 close_r,
                 close_icon,
                 close_tip,
@@ -1145,16 +1223,31 @@ impl Watch {
                 TitleAt::TopCenter => (top.center_x(), 0.5),
                 TitleAt::Bottom => (0.0, -1.0),
             };
+            // not under the buttons on the right
+            let room = if row_layout {
+                top.w - 76.0
+            } else if ax == 0.0 {
+                top.w - 58.0 - 5.0 * 40.0 - 20.0
+            } else {
+                top.w - 2.0 * (5.0 * 40.0 + 28.0)
+            };
+            let line = |t: text::Text<'a, Theme, iced::Renderer>| {
+                container(t.wrapping(text::Wrapping::None))
+                    .max_width(room.max(60.0))
+                    .clip(true)
+            };
             if ax >= 0.0 {
                 layers.push(place(
                     x,
                     cy - 2.0,
                     ax,
                     1.0,
-                    text(it.title.clone())
-                        .font(BOLD)
-                        .size(15)
-                        .color(Color::WHITE),
+                    line(
+                        text(it.title.clone())
+                            .font(BOLD)
+                            .size(15)
+                            .color(ink(Color::WHITE)),
+                    ),
                 ));
                 if !it.subtitle.is_empty() {
                     layers.push(place(
@@ -1162,7 +1255,7 @@ impl Watch {
                         cy + 2.0,
                         ax,
                         0.0,
-                        text(it.subtitle.clone()).size(12.5).color(gray(160)),
+                        line(text(it.subtitle.clone()).size(12.5).color(ink(gray(160)))),
                     ));
                 }
             }
@@ -1210,6 +1303,7 @@ impl Watch {
         layers.push(at(
             more_r,
             ctl(
+                alpha,
                 more_r,
                 Icon::More,
                 "Settings",
@@ -1225,7 +1319,15 @@ impl Watch {
         };
         layers.push(at(
             fs_r,
-            ctl(fs_r, fs_icon, fs_tip, disc, Msg::ToggleFullscreen, tip_at),
+            ctl(
+                alpha,
+                fs_r,
+                fs_icon,
+                fs_tip,
+                disc,
+                Msg::ToggleFullscreen,
+                tip_at,
+            ),
         ));
         let vol_icon = if now.muted || now.volume <= 0.0 {
             Icon::VolumeMuted
@@ -1235,6 +1337,7 @@ impl Watch {
         layers.push(at(
             vol_r,
             mouse_area(ctl(
+                alpha,
                 vol_r,
                 vol_icon,
                 "Volume (M to mute)",
@@ -1248,6 +1351,7 @@ impl Watch {
         layers.push(at(
             sub_r,
             ctl(
+                alpha,
                 sub_r,
                 Icon::Subtitles,
                 "Subtitles",
@@ -1259,7 +1363,15 @@ impl Watch {
         if let Some(lr) = list_r {
             layers.push(at(
                 lr,
-                ctl(lr, Icon::List, "Queue (L)", disc, Msg::ToggleList, tip_at),
+                ctl(
+                    alpha,
+                    lr,
+                    Icon::List,
+                    "Queue (L)",
+                    disc,
+                    Msg::ToggleList,
+                    tip_at,
+                ),
             ));
         }
 
@@ -1279,7 +1391,7 @@ impl Watch {
                     by,
                     0.0,
                     0.5,
-                    text(fmt_time(shown)).size(12.5).color(time_col),
+                    text(fmt_time(shown)).size(12.5).color(ink(time_col)),
                 ));
                 // time left, counting down (while seeking: left after the drop point)
                 layers.push(place(
@@ -1289,7 +1401,7 @@ impl Watch {
                     0.5,
                     text(format!("-{}", fmt_time(left)))
                         .size(12.5)
-                        .color(time_col),
+                        .color(ink(time_col)),
                 ));
             }
             Times::Left => layers.push(place(
@@ -1297,8 +1409,13 @@ impl Watch {
                 by,
                 1.0,
                 0.5,
-                text(fmt_time(left)).font(BOLD).size(14).color(Color::WHITE),
+                text(fmt_time(left))
+                    .font(BOLD)
+                    .size(14)
+                    .color(ink(Color::WHITE)),
             )),
+            // under the other buttons in a small window
+            Times::Both if rect.w < 700.0 => {}
             Times::Both => layers.push(place(
                 bottom.x + 200.0,
                 row_cy,
@@ -1306,20 +1423,22 @@ impl Watch {
                 0.5,
                 text(format!("{} / {}", fmt_time(shown), fmt_time(dur)))
                     .size(13.5)
-                    .color(Color::WHITE),
+                    .color(ink(Color::WHITE)),
             )),
         }
         if let (TitleAt::Bottom, Some(it)) = (look.title, item) {
-            if row_layout {
+            if row_layout && narrow {
+                // no room between the buttons
+            } else if row_layout {
                 // Netflix: "Title  S1:E2 Episode" in the middle of the button row
                 let mut line = row![text(it.title.clone())
                     .font(BOLD)
                     .size(16)
-                    .color(Color::WHITE)]
+                    .color(ink(Color::WHITE))]
                 .spacing(12)
                 .align_y(Vertical::Center);
                 if !it.subtitle.is_empty() {
-                    line = line.push(text(it.subtitle.clone()).size(15).color(gray(190)));
+                    line = line.push(text(it.subtitle.clone()).size(15).color(ink(gray(190))));
                 }
                 layers.push(place(bottom.center_x(), row_cy, 0.5, 0.5, line));
             } else {
@@ -1332,7 +1451,7 @@ impl Watch {
                     text(it.title.clone())
                         .font(BOLD)
                         .size(19)
-                        .color(Color::WHITE),
+                        .color(ink(Color::WHITE)),
                 ));
                 if !it.subtitle.is_empty() {
                     layers.push(place(
@@ -1340,7 +1459,7 @@ impl Watch {
                         by - 42.0,
                         0.0,
                         1.0,
-                        text(it.subtitle.clone()).size(13).color(gray(190)),
+                        text(it.subtitle.clone()).size(13).color(ink(gray(190))),
                     ));
                 }
             }
@@ -1357,6 +1476,7 @@ impl Watch {
                 shown,
                 dur,
                 thickness: look.bar,
+                alpha,
                 played: style::c(theme::played()),
                 knob: look.knob.map(style::c),
                 always_knob: row_layout,
@@ -1392,10 +1512,15 @@ impl Watch {
             ),
         ] {
             let face = stack![
-                container(icon::icon(ic, Color::WHITE, r.w)).center(r.w),
-                container(text(secs.clone()).font(BOLD).size(8.5).color(Color::WHITE))
-                    .padding(Padding::default().top(1.5))
-                    .center(r.w),
+                container(icon::icon(ic, ink(Color::WHITE), r.w)).center(r.w),
+                container(
+                    text(secs.clone())
+                        .font(BOLD)
+                        .size(8.5)
+                        .color(ink(Color::WHITE))
+                )
+                .padding(Padding::default().top(1.5))
+                .center(r.w),
             ];
             layers.push(at(
                 r,
@@ -1404,7 +1529,7 @@ impl Watch {
                         .padding(0)
                         .width(r.w)
                         .height(r.h)
-                        .style(style::ctl(disc))
+                        .style(faded(alpha, style::ctl(disc)))
                         .on_press(Msg::Skip(dir)),
                     tip_text,
                     tip_at,
@@ -1445,14 +1570,14 @@ impl Watch {
             play_r,
             tip(
                 button(
-                    container(icon::icon(play_icon, icon_col, play_r.w))
+                    container(icon::icon(play_icon, ink(icon_col), play_r.w))
                         .padding(Padding::default().left(nudge))
                         .center(play_r.w),
                 )
                 .padding(0)
                 .width(play_r.w)
                 .height(play_r.h)
-                .style(play_style)
+                .style(faded(alpha, play_style))
                 .on_press(Msg::TogglePlay),
                 play_tip,
                 tip_at,
@@ -1461,7 +1586,11 @@ impl Watch {
 
         if self.has_next() {
             let episode = self.current.is_some_and(|i| self.items[i].episode);
-            let label = if episode { "Next Episode" } else { "Next" };
+            let label = if episode && !narrow {
+                "Next Episode"
+            } else {
+                "Next"
+            };
             let (right, ncy) = if row_layout {
                 (free_right, row_cy)
             } else {
@@ -1469,15 +1598,15 @@ impl Watch {
             };
             let b = button(
                 row![
-                    text(label).size(14.5).color(Color::WHITE),
-                    icon::icon(Icon::ChevronRight, Color::WHITE, 16.0),
+                    text(label).size(14.5).color(ink(Color::WHITE)),
+                    icon::icon(Icon::ChevronRight, ink(Color::WHITE), 16.0),
                 ]
                 .spacing(10)
                 .align_y(Vertical::Center),
             )
             .padding([10, 14])
             .height(40)
-            .style(|_, s| button::Style {
+            .style(faded(alpha, |_: &Theme, s| button::Style {
                 background: Some(Background::Color(gray(
                     if matches!(s, button::Status::Hovered | button::Status::Pressed) {
                         64
@@ -1487,7 +1616,7 @@ impl Watch {
                 ))),
                 border: iced::border::rounded(4),
                 ..button::Style::default()
-            })
+            }))
             .on_press(Msg::Next);
             layers.push(place(right, ncy, 1.0, 0.5, tip(b, "Next (N)", tip_at)));
         }
@@ -1993,7 +2122,23 @@ fn tip<'a>(
 
 /// An icon button over the video; lights up on hover and names itself.
 /// `disc`: always on a frosted circle (the Apple and Prime styles).
+/// `style` `alpha` opaque, for buttons that fade.
+fn faded(
+    alpha: f32,
+    style: impl Fn(&Theme, button::Status) -> button::Style,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |t, s| {
+        let st = style(t, s);
+        button::Style {
+            background: st.background.map(|b| b.scale_alpha(alpha)),
+            ..st
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn ctl<'a>(
+    alpha: f32,
     r: R,
     ic: Icon,
     label: &str,
@@ -2002,11 +2147,11 @@ fn ctl<'a>(
     pos: tooltip::Position,
 ) -> Element<'a, Msg> {
     tip(
-        button(icon::icon(ic, Color::WHITE, r.w))
+        button(icon::icon(ic, Color::WHITE.scale_alpha(alpha), r.w))
             .padding(0)
             .width(r.w)
             .height(r.h)
-            .style(style::ctl(disc))
+            .style(faded(alpha, style::ctl(disc)))
             .on_press(msg),
         label.to_owned(),
         pos,

@@ -1,4 +1,4 @@
-//! A hovered card or tile drawn a little bigger, in place. Iced's `float`
+//! A hovered card or tile drawn a little bigger, in place, easing there. Iced's `float`
 //! can scale too, but it draws the scaled copy as an overlay clipped to a
 //! rectangle that, for a row scrolling sideways inside the scrolling page,
 //! ignores how far the page is scrolled: once the page moves down, the copy
@@ -9,7 +9,12 @@ use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::widget::{tree, Operation, Tree, Widget};
 use iced::advanced::{overlay, Clipboard, Shell};
-use iced::{mouse, Element, Event, Length, Rectangle, Size, Transformation, Vector};
+use iced::time::{Duration, Instant};
+use iced::{mouse, window, Element, Event, Length, Rectangle, Size, Transformation, Vector};
+
+use super::ease::Ease;
+
+const TAKES: Duration = Duration::from_millis(160);
 
 pub struct Grow<'a, Message, Theme, Renderer> {
     content: Element<'a, Message, Theme, Renderer>,
@@ -29,13 +34,18 @@ pub fn grow<'a, Message, Theme, Renderer>(
 }
 
 impl<Message, Theme, Renderer> Grow<'_, Message, Theme, Renderer> {
-    fn transformation(&self, bounds: Rectangle) -> Transformation {
+    /// How big it's drawn right now.
+    fn now(&self, tree: &Tree) -> f32 {
+        tree.state.downcast_ref::<Ease>().at(Instant::now())
+    }
+
+    fn transformation(scale: f32, bounds: Rectangle) -> Transformation {
         let c = Vector::new(
             bounds.x + bounds.width / 2.0,
             bounds.y + bounds.height / 2.0,
         );
         Transformation::translate(c.x, c.y)
-            * Transformation::scale(self.scale)
+            * Transformation::scale(scale)
             * Transformation::translate(-c.x, -c.y)
     }
 }
@@ -46,19 +56,19 @@ where
     Renderer: renderer::Renderer,
 {
     fn tag(&self) -> tree::Tag {
-        self.content.as_widget().tag()
+        tree::Tag::of::<Ease>()
     }
 
     fn state(&self) -> tree::State {
-        self.content.as_widget().state()
+        tree::State::new(Ease::new(self.scale, TAKES))
     }
 
     fn children(&self) -> Vec<Tree> {
-        self.content.as_widget().children()
+        vec![Tree::new(&self.content)]
     }
 
     fn diff(&self, tree: &mut Tree) {
-        self.content.as_widget().diff(tree);
+        tree.diff_children(std::slice::from_ref(&self.content));
     }
 
     fn size(&self) -> Size<Length> {
@@ -75,7 +85,9 @@ where
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        self.content.as_widget_mut().layout(tree, renderer, limits)
+        self.content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
     }
 
     fn update(
@@ -89,9 +101,16 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let inverse = self.transformation(layout.bounds()).inverse();
+        if let Event::Window(window::Event::RedrawRequested(now)) = event {
+            let ease = tree.state.downcast_mut::<Ease>();
+            ease.aim(self.scale, *now);
+            if ease.moving(*now) {
+                shell.request_redraw();
+            }
+        }
+        let inverse = Self::transformation(self.now(tree), layout.bounds()).inverse();
         self.content.as_widget_mut().update(
-            tree,
+            &mut tree.children[0],
             event,
             layout,
             cursor * inverse,
@@ -112,13 +131,15 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        if self.scale == 1.0 {
+        let scale = self.now(tree);
+        let tree = &tree.children[0];
+        if scale == 1.0 {
             self.content
                 .as_widget()
                 .draw(tree, renderer, theme, style, layout, cursor, viewport);
             return;
         }
-        let t = self.transformation(layout.bounds());
+        let t = Self::transformation(scale, layout.bounds());
         let inverse = t.inverse();
         renderer.with_transformation(t, |r| {
             self.content.as_widget().draw(
@@ -141,9 +162,9 @@ where
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        let inverse = self.transformation(layout.bounds()).inverse();
+        let inverse = Self::transformation(self.now(tree), layout.bounds()).inverse();
         self.content.as_widget().mouse_interaction(
-            tree,
+            &tree.children[0],
             layout,
             cursor * inverse,
             &(*viewport * inverse),
@@ -160,7 +181,7 @@ where
     ) {
         self.content
             .as_widget_mut()
-            .operate(tree, layout, renderer, operation);
+            .operate(&mut tree.children[0], layout, renderer, operation);
     }
 
     fn overlay<'b>(
@@ -171,9 +192,13 @@ where
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        self.content
-            .as_widget_mut()
-            .overlay(tree, layout, renderer, viewport, translation)
+        self.content.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
     }
 }
 

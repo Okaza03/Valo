@@ -70,12 +70,37 @@ pub fn art<'a>(
     h: f32,
     radius: f32,
 ) -> Element<'a, Msg> {
+    art_or(images, url, title, w, h, radius, false)
+}
+
+/// The featured banner's [`art`]: the next one fades in over it.
+pub fn banner<'a>(
+    images: &Images,
+    url: Option<&str>,
+    title: &str,
+    w: f32,
+    h: f32,
+    radius: f32,
+) -> Element<'a, Msg> {
+    art_or(images, url, title, w, h, radius, true)
+}
+
+fn art_or<'a>(
+    images: &Images,
+    url: Option<&str>,
+    title: &str,
+    w: f32,
+    h: f32,
+    radius: f32,
+    cross: bool,
+) -> Element<'a, Msg> {
     match url {
         Some(u) if !images.failed(u, Variant::for_size(w, h)) => Art {
             cache: images.cache(),
             url: u.to_owned(),
             size: Size::new(w, h),
             radius,
+            cross,
         }
         .into(),
         _ => placeholder(title, w, h, radius),
@@ -131,6 +156,8 @@ fn mix(a: Color, b: Color, t: f32) -> Color {
 pub struct Hot<'s> {
     pub card: Option<&'s str>,
     pub menu: Option<&'s str>,
+    /// Only cards this far down are made, from and to; `None`: all of them.
+    pub near: Option<(f32, f32)>,
 }
 
 /// A round 30px button over a card's corner (bookmark, "⋮").
@@ -644,13 +671,27 @@ pub fn row_of<'a>(
     // under the heading so the page doesn't move
     let rise = hover_rise(card_w, card_h);
     let mut strip = row![Space::new().width(SIDE - GAP)].spacing(GAP);
-    for c in cards {
+    let content_w = 2.0 * SIDE + cards.len() as f32 * (card_w + GAP) - GAP;
+    let max = (content_w - width).max(0.0);
+    let shows = hot
+        .near
+        .is_none_or(|(a, b)| a <= row_height(wide) && b >= 0.0);
+    let from = offset.min(max) - width;
+    for (i, c) in cards.iter().enumerate() {
+        let x = SIDE + i as f32 * (card_w + GAP);
+        if !shows || x + card_w < from || x > from + 3.0 * width {
+            // its place only: hundreds of cards out of sight cost every redraw
+            strip = strip.push(
+                Space::new()
+                    .width(card_w)
+                    .height(card_h + text_room(theme::spec().layout.text)),
+            );
+            continue;
+        }
         let key = format!("{title}\u{1f}{}", c.item);
         strip = strip.push(card(images, c, wide, hot, key));
     }
     strip = strip.push(Space::new().width(SIDE - GAP));
-    let content_w = 2.0 * SIDE + cards.len() as f32 * (card_w + GAP) - GAP;
-    let max = (content_w - width).max(0.0);
     let scroll_id = id.clone();
     let strip = scrollable(container(strip).padding(Padding::default().top(rise)))
         .id(id.clone())
@@ -701,6 +742,12 @@ pub fn row_of<'a>(
         space().height(8),
     ]
     .into()
+}
+
+/// How tall [`row_of`] is, heading and all.
+pub fn row_height(wide: bool) -> f32 {
+    let card_h = if landscape(wide) { WIDE } else { POSTER }.1;
+    card_h + text_room(theme::spec().layout.text) + 66.0
 }
 
 /// How far a hovered `w`×`h` card grows above its top edge.
@@ -778,8 +825,15 @@ pub fn grid_fit<'a>(
         base
     };
     let rich = theme::spec().layout.text == theme::TileText::Rich;
-    let mut col = column![].spacing(if rich { 8 } else { 20 });
-    for chunk in cards.chunks(cols as usize) {
+    let gap = if rich { 8.0 } else { 20.0 };
+    let row_h = size.1 + text_room(theme::spec().layout.text);
+    let mut col = column![].spacing(gap);
+    for (i, chunk) in cards.chunks(cols as usize).enumerate() {
+        let y = i as f32 * (row_h + gap);
+        if hot.near.is_some_and(|(a, b)| y + row_h < a || y > b) {
+            col = col.push(Space::new().height(row_h));
+            continue;
+        }
         let mut r = row![].spacing(GAP);
         for c in chunk {
             let key = format!("{salt}\u{1f}{}", c.item);

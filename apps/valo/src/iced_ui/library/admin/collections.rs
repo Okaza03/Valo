@@ -115,7 +115,7 @@ fn save_body(name: &str, members: &[String]) -> serde_json::Value {
 /// A collection's members in release order, oldest first: by release date
 /// where there is one, else by year; titles with neither keep their place
 /// at the end.
-fn chronological(members: &[String], items: &[CollectionItem], all: &[Item]) -> Vec<String> {
+fn chronological(members: &[String], items: &[CollectionItem], all: &[&Item]) -> Vec<String> {
     let mut out = members.to_vec();
     out.sort_by_cached_key(|m| {
         let item = all.iter().find(|i| i.id == *m);
@@ -245,7 +245,7 @@ impl State {
     }
 
     /// `all`: every title we know, for sorting by release date.
-    pub fn update(&mut self, m: Msg, all: &[Item]) -> Option<JobFn> {
+    pub fn update(&mut self, m: Msg, all: &[&Item]) -> Option<JobFn> {
         match m {
             Msg::Open(Some(id)) => {
                 if let Some(c) = self.by_id(&id) {
@@ -1003,7 +1003,7 @@ mod tests {
             })
             .collect();
         assert_eq!(
-            chronological(&s.members, &[], &all),
+            chronological(&s.members, &[], &all.iter().collect::<Vec<_>>()),
             ["movie:a", "movie:c", "movie:b"]
         );
     }

@@ -45,6 +45,7 @@ pub enum Msg {
     Autoplay(bool),
     Fullscreen(bool),
     HardwareDecoding(bool),
+    Potato(bool),
     Discord(bool),
     Skip(Choice<u32>),
     RefreshEvery(Choice<u32>),
@@ -104,6 +105,7 @@ pub fn apply(cfg: &mut Config, msg: &Msg) -> bool {
         Msg::Autoplay(v) => cfg.autoplay_next = v,
         Msg::Fullscreen(v) => cfg.fullscreen_on_play = v,
         Msg::HardwareDecoding(v) => cfg.hardware_decoding = v,
+        Msg::Potato(v) => cfg.potato = v,
         Msg::Discord(v) => cfg.discord_presence = v,
         Msg::Skip(Choice(v, _)) => cfg.skip_seconds = v,
         Msg::RefreshEvery(Choice(v, _)) => cfg.refresh_minutes = v,
@@ -524,7 +526,10 @@ pub fn settings<'a>(cfg: &Config, conn: Option<&Conn>, system_light: bool) -> El
                 )
             })
             .collect(),
-        ));
+        ))
+        .push(space().height(14))
+        .push(check(cfg.potato, "Potato mode", Msg::Potato))
+        .push(note("Nothing moves or fades, for computers that struggle."));
 
     if crate::integrate::appimage().is_some() {
         col = col.push(section("Desktop")).push(check(

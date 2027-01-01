@@ -8,6 +8,7 @@
 mod check;
 mod chrome;
 mod dialogs;
+mod ease;
 mod grow;
 mod icon;
 mod images;
@@ -60,6 +61,8 @@ pub enum Out {
     Focus(&'static str),
     /// Put this scrollable back at the top.
     Top(&'static str),
+    /// Put these scrollables where they were (x, y).
+    ScrollTo(Vec<(String, f32, f32)>),
     /// Scroll this scrollable sideways by this much.
     ScrollBy(String, f32),
 }
@@ -179,6 +182,8 @@ struct App {
     pending_check: Option<Check>,
     window: Option<window::Id>,
     size: Size,
+    /// Screen pixels per point, before `ui_scale`.
+    dpi: f32,
     fullscreen: bool,
     maximized: bool,
     /// Mac: when to ask whether the window is maximized, once resizing has
@@ -255,6 +260,7 @@ pub enum Message {
     MouseNav(bool),
     Window(window::Event),
     Maximized(bool),
+    Dpi(f32),
     /// Mac: time to ask whether the window is maximized (see `max_check_at`).
     MaxCheck,
     OpenFiles,
@@ -296,6 +302,7 @@ impl App {
             watch,
             window: None,
             size: Size::new(1280.0, 780.0),
+            dpi: 1.0,
             fullscreen: false,
             placed: (None, None),
             presence: presence::Presence::new(),
@@ -673,6 +680,10 @@ impl App {
                 }
                 _ => Task::none(),
             },
+            Message::Dpi(d) => {
+                self.dpi = d;
+                Task::none()
+            }
             Message::Maximized(m) => {
                 // the size and place from before maximizing stay remembered
                 if m && !self.maximized {
@@ -717,6 +728,11 @@ impl App {
             Out::Copy(t) => iced::clipboard::write(t),
             Out::Focus(id) => operation::focus(id),
             Out::Top(id) => operation::snap_to(id, operation::RelativeOffset::START),
+            Out::ScrollTo(places) => Task::batch(
+                places
+                    .into_iter()
+                    .map(|(id, x, y)| operation::scroll_to(id, operation::AbsoluteOffset { x, y })),
+            ),
             Out::ScrollBy(id, dx) => {
                 operation::scroll_by(id, operation::AbsoluteOffset { x: dx, y: 0.0 })
             }
@@ -832,6 +848,7 @@ impl App {
 
     /// Show the style and theme from the settings (System: as the desktop is).
     fn apply_look(&self) {
+        ease::set_still(self.cfg.potato);
         crate::ui::theme::set(
             self.cfg.style,
             dialogs::resolved(self.cfg.theme, self.system_light),
@@ -1083,7 +1100,10 @@ impl App {
 
     fn check_maximized(&self) -> Task<Message> {
         self.window.map_or_else(Task::none, |id| {
-            window::is_maximized(id).map(Message::Maximized)
+            Task::batch([
+                window::is_maximized(id).map(Message::Maximized),
+                window::scale_factor(id).map(Message::Dpi),
+            ])
         })
     }
 
@@ -1091,6 +1111,7 @@ impl App {
         let Some(w) = self.watch.as_mut() else {
             return Task::none();
         };
+        w.fit_video(self.size.width * self.cfg.ui_scale * self.dpi);
         let mut env = watch::Env {
             audio: &self.audio,
             cfg: &mut self.cfg,
@@ -1230,13 +1251,13 @@ impl App {
         let settings = chrome::bar_button(Icon::Settings, "Settings", Message::OpenSettings);
         let (left, right): (Element<Message>, Element<Message>) = match &self.stage {
             Stage::Library(l) => (
-                l.bar_left().map(Message::Library),
+                l.bar_left(self.size.width).map(Message::Library),
                 row![
                     space().width(10),
-                    l.search_field().map(Message::Library),
+                    l.search_field(self.size.width).map(Message::Library),
                     space().width(10),
                     settings,
-                    l.profile_button().map(Message::Library),
+                    l.profile_button(self.size.width).map(Message::Library),
                 ]
                 .align_y(iced::alignment::Vertical::Center)
                 .into(),
@@ -1248,7 +1269,7 @@ impl App {
                     .into(),
             ),
         };
-        let bar = chrome::title_bar(&name, self.maximized, left, right);
+        let bar = chrome::title_bar(&name, self.maximized, self.size.width, left, right);
         let body: Element<Message> = match &self.stage {
             Stage::Setup(s) => s.view().map(Message::Setup),
             Stage::Check(c) => c.view().map(Message::Check),
@@ -1295,11 +1316,11 @@ impl App {
         let page: Element<Message> = column![
             bar,
             body,
-            chrome::status_bar(left, right, refresh, self.update_button())
+            chrome::status_bar(left, right, self.size.width, refresh, self.update_button())
         ]
         .into();
         match &self.stage {
-            Stage::Library(l) => match l.menu_overlay() {
+            Stage::Library(l) => match l.menu_overlay(self.size.width) {
                 Some(menu) => iced::widget::stack![page, menu.map(Message::Library)].into(),
                 None => page,
             },

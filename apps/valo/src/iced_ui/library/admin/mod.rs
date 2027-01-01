@@ -389,13 +389,15 @@ impl State {
     }
 
     /// Every title we know: the server's admin lists, then the library.
-    fn all_items(&self, lib: Option<&Library>) -> Vec<Item> {
-        self.catalog
+    fn all_items<'a>(
+        catalog: &'a [Remote<Vec<Item>>; 2],
+        lib: Option<&'a Library>,
+    ) -> Vec<&'a Item> {
+        catalog
             .iter()
             .filter_map(|c| c.data.as_ref())
             .flatten()
-            .cloned()
-            .chain(lib.into_iter().flat_map(|l| l.all().cloned()))
+            .chain(lib.into_iter().flat_map(|l| l.all()))
             .collect()
     }
 
@@ -565,7 +567,10 @@ impl State {
             },
             Msg::Dash(dashboard::Msg::Goto(id)) | Msg::Images(images::Msg::Open(id)) => {
                 // a title on the dashboard: open it in Library
-                if let Some(i) = self.all_items(lib).iter().find(|i| i.id == id) {
+                if let Some(i) = Self::all_items(&self.catalog, lib)
+                    .into_iter()
+                    .find(|i| i.id == id)
+                {
                     self.library.select(i);
                 }
                 self.section = Section::Library;
@@ -594,7 +599,7 @@ impl State {
                 }
             }
             Msg::Moving(m) => {
-                let items = self.all_items(lib);
+                let items = Self::all_items(&self.catalog, lib);
                 if let Some(job) = self.moving.update(m, &items) {
                     self.run(client, job);
                 }
@@ -616,7 +621,7 @@ impl State {
                 }
             }
             Msg::Collections(m) => {
-                let items = self.all_items(lib);
+                let items = Self::all_items(&self.catalog, lib);
                 if let Some(job) = self.collections.update(m, &items) {
                     self.run(client, job);
                 }
@@ -627,7 +632,7 @@ impl State {
                 }
             }
             Msg::Library(m) => {
-                let items = self.all_items(lib);
+                let items = Self::all_items(&self.catalog, lib);
                 if let Some(job) = self.library.update(m, client, &items) {
                     self.run(client, job);
                 }

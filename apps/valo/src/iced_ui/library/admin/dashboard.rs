@@ -72,6 +72,7 @@ pub enum Msg {
     ConfirmApply(bool),
     Apply,
     Pause,
+    ConfirmClear(bool),
     Clear,
     /// Open or close a health row (by its label).
     Health(String),
@@ -102,6 +103,8 @@ pub struct State {
     clear_job: Option<Job<Result<()>>>,
     clear_missing: bool,
     confirm_apply: bool,
+    /// Clear was clicked: it asks first, the log is every admin's.
+    confirm_clear: bool,
     /// The health row that's open.
     open: Option<String>,
     /// The report's lists the admin opened or shut, against their default.
@@ -254,7 +257,9 @@ impl State {
                 }));
             }
             Msg::Pause => self.paused = !self.paused,
+            Msg::ConfirmClear(on) => self.confirm_clear = on,
             Msg::Clear => {
+                self.confirm_clear = false;
                 self.logs.clear();
                 if !self.clear_missing && self.clear_job.is_none() {
                     let c = client.clone();
@@ -901,22 +906,39 @@ impl State {
             } else {
                 "Empties the server's log, for every admin"
             };
-            head = head
-                .push(crate::iced_ui::chrome::tip_below(
+            if self.confirm_clear {
+                head = head
+                    .push(text("Clear it for every admin?").size(13))
+                    .push(danger_button("Clear the log", Some(send(Msg::Clear))))
+                    .push(ui::button_with(
+                        Btn::Small,
+                        "Cancel",
+                        None,
+                        Some(send(Msg::ConfirmClear(false))),
+                    ));
+            } else {
+                // here only: nothing anyone else loses
+                let ask = if self.clear_missing {
+                    Msg::Clear
+                } else {
+                    Msg::ConfirmClear(true)
+                };
+                head = head.push(crate::iced_ui::chrome::tip_below(
                     ui::button_with(
                         Btn::Small,
                         "Clear",
                         None,
-                        self.clear_job.is_none().then(|| send(Msg::Clear)),
+                        self.clear_job.is_none().then(|| send(ask)),
                     ),
                     tip,
-                ))
-                .push(ui::button_with(
-                    Btn::Small,
-                    if self.paused { "Resume" } else { "Pause" },
-                    None,
-                    Some(send(Msg::Pause)),
                 ));
+            }
+            head = head.push(ui::button_with(
+                Btn::Small,
+                if self.paused { "Resume" } else { "Pause" },
+                None,
+                Some(send(Msg::Pause)),
+            ));
         }
         let mut col: Column<'a, LMsg> = column![
             head,
