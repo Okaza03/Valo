@@ -3,7 +3,7 @@
 //! profiles, admin and the arrivals popup. Ported from `crate::ui::browse`,
 //! in every app style (`layouts` and `styled` hold the other styles' pieces).
 mod admin;
-mod art;
+pub mod art;
 mod cards;
 mod details;
 mod discover;
@@ -70,9 +70,10 @@ pub enum View {
     Viewed,
 }
 
-/// The menu page just left, which slides out as the next one slides in.
+/// The page just left, still there while the next one slides in or grows over it.
 struct Left {
     view: View,
+    search: String,
     /// How far down it was.
     y: f32,
     side: f32,
@@ -80,9 +81,13 @@ struct Left {
 }
 
 impl View {
-    /// Where `to` comes in from when both are in the menu: 1 from the right, -1 from the left.
+    /// Where `to` comes in from when both are in the menu: 1 from the right,
+    /// -1 from the left. 0: a page opened from this one, out of its picture.
     fn beside(&self, to: &View) -> Option<f32> {
         let menu = [View::Home, View::Movies, View::Series, View::Streaming];
+        if to.nested() {
+            return (*self != View::Admin).then_some(0.0);
+        }
         let at = |v: &View| menu.iter().position(|m| m == v);
         let (from, to) = (at(self)?, at(to)?);
         (from != to).then_some(if to > from { 1.0 } else { -1.0 })
@@ -533,13 +538,15 @@ impl Library {
             self.history.clear();
         }
         self.ahead.clear(); // a new page: nothing to go forward to
-        let side = self.view.beside(&v).filter(|_| self.search.is_empty());
+        let side = self.view.beside(&v);
+        let side = side.filter(|s| *s == 0.0 || self.search.is_empty());
         let (from, y) = (std::mem::replace(&mut self.view, v), self.page_y);
         self.details_work();
-        self.search.clear();
+        let search = std::mem::take(&mut self.search);
         let out = self.arrive();
         self.left = side.map(|side| Left {
             view: from,
+            search,
             y,
             side,
             at: Instant::now(),
@@ -1227,17 +1234,22 @@ impl Library {
                     .height(Length::Fill)
                     .style(scroll_style)
             };
-            // the menu page that's on its way out, as it was scrolled
+            // the page that's on its way out, as it was scrolled
             let left = self.left.as_ref().filter(|l| {
-                !crate::iced_ui::ease::still() && !searching && l.at.elapsed() < motion::SLIDE * 2
+                !crate::iced_ui::ease::still() && !searching && l.at.elapsed() < motion::OPEN * 2
             });
             let leaving = left.map(|l| {
                 self.drawn_y.set(l.y);
-                (scrolls(self.page(lib, &l.view, env, w)).into(), l.side)
+                let page = if l.search.trim().is_empty() {
+                    self.page(lib, &l.view, env, w)
+                } else {
+                    self.search_page(lib, &l.search, env, w)
+                };
+                (scrolls(page).into(), l.side)
             });
             self.drawn_y.set(self.page_y);
             let page = scrolls(if searching {
-                self.search_page(lib, env, w)
+                self.search_page(lib, &self.search, env, w)
             } else {
                 self.page(lib, &self.view, env, w)
             });
@@ -1776,8 +1788,14 @@ impl Library {
         .into()
     }
 
-    fn search_page<'a>(&'a self, lib: &'a api::Library, env: Env<'a>, w: f32) -> Element<'a, Msg> {
-        let q = self.search.trim().to_lowercase();
+    fn search_page<'a>(
+        &'a self,
+        lib: &'a api::Library,
+        search: &str,
+        env: Env<'a>,
+        w: f32,
+    ) -> Element<'a, Msg> {
+        let q = search.trim().to_lowercase();
         let hits: Vec<&Item> = lib
             .all()
             .filter(|i| {
@@ -1795,7 +1813,7 @@ impl Library {
         people.sort_by_key(|d| d.to_lowercase());
         people.dedup();
         let mut page = column![row![
-            mono(&format!("Results for “{}”", self.search.trim()), 13.0),
+            mono(&format!("Results for “{}”", search.trim()), 13.0),
             mono(&hits.len().to_string(), 13.0).color(style::MUTED()),
         ]
         .spacing(10)
@@ -2011,7 +2029,7 @@ mod tests {
         assert_eq!(View::Home.beside(&View::Series), Some(1.0));
         assert_eq!(View::Streaming.beside(&View::Movies), Some(-1.0));
         assert_eq!(View::Movies.beside(&View::Movies), None);
-        assert_eq!(View::Home.beside(&View::Details("x".into())), None);
+        assert_eq!(View::Home.beside(&View::Details("x".into())), Some(0.0));
     }
 
     #[test]

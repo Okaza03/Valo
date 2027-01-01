@@ -6,10 +6,11 @@ use iced::advanced::{overlay, renderer, Clipboard, Renderer as _, Shell};
 use iced::time::{Duration, Instant};
 use iced::{
     keyboard, mouse, window, Color, Element, Event, Length, Rectangle, Renderer, Size, Theme,
-    Vector,
+    Transformation, Vector,
 };
 
 use super::ease;
+use super::library::art::{Placed, OVER};
 
 /// One notch of the wheel, in the 60-pixel lines Iced scrolls by: 100 pixels, like a browser.
 const NOTCH: f32 = 100.0 / 60.0;
@@ -21,7 +22,9 @@ const DONE: f32 = 0.5 / 60.0;
 const ENTER: Duration = Duration::from_millis(380);
 const RISE: f32 = 36.0;
 /// How long one menu page takes to push the other out.
-pub const SLIDE: Duration = Duration::from_millis(280);
+const SLIDE: Duration = Duration::from_millis(280);
+/// How long a title's page takes to grow out of its picture.
+pub const OPEN: Duration = Duration::from_millis(420);
 
 enum What {
     Glide,
@@ -36,12 +39,13 @@ pub struct Motion<'a, Message> {
     content: Element<'a, Message>,
     what: What,
     /// The page `content` pushes out, only drawn, and the side `content` comes
-    /// from: 1 the right, -1 the left.
+    /// from: 1 the right, -1 the left; 0: out of the picture that was clicked.
     leaving: Option<(Element<'a, Message>, f32)>,
 }
 
 impl<'a, Message> Motion<'a, Message> {
-    /// For a new `key`, slide in sideways and push this page out.
+    /// For a new `key`, slide in sideways and push this page out, or with 0
+    /// for the side, grow over it out of the picture that was clicked.
     pub fn after(mut self, leaving: Option<(Element<'a, Message>, f32)>) -> Self {
         self.leaving = leaving;
         self
@@ -81,6 +85,11 @@ struct State {
     entering: bool,
     /// Sideways, from this side; 0: up from below.
     side: f32,
+    /// The picture under the pointer, the one last clicked, and the one the
+    /// page grows out of.
+    over: Option<Placed>,
+    clicked: Option<Placed>,
+    from: Option<Placed>,
     /// Where everything in the page on its way out is.
     leaving: layout::Node,
 }
@@ -93,9 +102,22 @@ fn step(left: Vector, dt: f32) -> Vector {
     left * (1.0 - (-dt / GLIDE).exp())
 }
 
+/// `a` on its way to `b`.
+fn between(a: Rectangle, b: Rectangle, t: f32) -> Rectangle {
+    let mid = |a: f32, b: f32| a + (b - a) * t;
+    Rectangle {
+        x: mid(a.x, b.x),
+        y: mid(a.y, b.y),
+        width: mid(a.width, b.width),
+        height: mid(a.height, b.height),
+    }
+}
+
 impl State {
     fn takes(&self) -> Duration {
-        if self.side == 0.0 {
+        if self.from.is_some() {
+            OPEN
+        } else if self.side == 0.0 {
             ENTER
         } else {
             SLIDE
@@ -142,6 +164,9 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
             since: None,
             entering,
             side: 0.0,
+            over: None,
+            clicked: None,
+            from: None,
             leaving: layout::Node::default(),
         })
     }
@@ -157,7 +182,9 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
                 st.key.clone_from(key);
                 st.since = None;
                 st.entering = true;
-                st.side = self.leaving.as_ref().map_or(0.0, |l| l.1);
+                let side = self.leaving.as_ref().map(|l| l.1);
+                st.side = side.unwrap_or(0.0);
+                st.from = st.clicked.take().filter(|_| side == Some(0.0));
                 if self.leaving.is_some() {
                     // it goes as it was: scrolled, its pictures there
                     tree.children.truncate(1);
@@ -219,10 +246,15 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
                 shell.request_redraw();
                 return;
             }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                st.clicked.clone_from(&st.over);
+            }
             _ => {}
         }
         let mut scroll = None;
+        let redraw = matches!(event, Event::Window(window::Event::RedrawRequested(_)));
         if let Event::Window(window::Event::RedrawRequested(now)) = event {
+            OVER.take();
             if st.entering {
                 let since = *st.since.get_or_insert(*now);
                 st.entering = !ease::still() && now.saturating_duration_since(since) < st.takes();
@@ -242,6 +274,12 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
         content.update(
             child, event, layout, cursor, renderer, clipboard, shell, viewport,
         );
+        if redraw && matches!(self.what, What::Enter { .. }) {
+            st.over = OVER.take().and_then(|(art, at)| {
+                let p = cursor.land().position()?;
+                Some((art, at + Vector::new(p.x, p.y)))
+            });
+        }
         // after the redraw itself: what scrolls keeps the event from the rest
         if let Some(by) = scroll {
             let event = Event::Mouse(mouse::Event::WheelScrolled {
@@ -277,6 +315,45 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
         let Some(seen) = layout.bounds().intersection(viewport) else {
             return;
         };
+        if let Some((art, from)) = &st.from {
+            if let (Some((page, _)), Some(child)) = (&self.leaving, tree.children.get(1)) {
+                let corner = layout.position() - iced::Point::ORIGIN;
+                let layout = Layout::with_offset(corner, &st.leaving);
+                renderer.with_layer(seen, |r| {
+                    let (page, away) = (page.as_widget(), mouse::Cursor::Unavailable);
+                    page.draw(child, r, theme, style, layout, away, &seen);
+                });
+            }
+            let full = layout.bounds();
+            let now = between(*from, full, come);
+            let Some(shown) = now.intersection(&seen) else {
+                return;
+            };
+            let radius = art.radius * (1.0 - come);
+            let small = Transformation::translate(now.x, now.y)
+                * Transformation::scale(now.width / full.width)
+                * Transformation::translate(-full.x, -full.y);
+            renderer.with_layer(shown, |r| {
+                r.fill_quad(
+                    renderer::Quad {
+                        bounds: now,
+                        border: iced::border::rounded(radius),
+                        ..renderer::Quad::default()
+                    },
+                    cover.unwrap_or(Color::TRANSPARENT),
+                );
+                r.with_transformation(small, |r| {
+                    let visible = shown * small.inverse();
+                    let away = mouse::Cursor::Unavailable;
+                    content.draw(child, r, theme, style, layout, away, &visible);
+                });
+            });
+            // the picture over its page, until that can be read
+            renderer.with_layer(shown, |r| {
+                art.stretched(now, radius, (1.0 - come * 1.1).max(0.0), r);
+            });
+            return;
+        }
         if st.side != 0.0 {
             let w = layout.bounds().width * st.side;
             let at = Vector::new((1.0 - come) * w, 0.0);
@@ -377,6 +454,14 @@ impl<'a, Message: 'a> From<Motion<'a, Message>> for Element<'a, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_grows_from_its_picture_to_its_place() {
+        let picture = Rectangle::new(iced::Point::new(40.0, 500.0), Size::new(160.0, 240.0));
+        let page = Rectangle::new(iced::Point::new(0.0, 46.0), Size::new(1280.0, 700.0));
+        assert_eq!(between(picture, page, 0.0), picture);
+        assert_eq!(between(picture, page, 1.0), page);
+    }
 
     #[test]
     fn a_notch_glides_all_the_way_and_stops() {
