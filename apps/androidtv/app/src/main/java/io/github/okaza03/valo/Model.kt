@@ -6,6 +6,8 @@ import android.app.Application
 import android.widget.Toast
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -19,6 +21,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import io.github.okaza03.valo.ui.HomeRow
+import io.github.okaza03.valo.ui.homeRows
 import io.github.okaza03.valo.ui.movingArt
 import io.github.okaza03.valo.ui.potato
 
@@ -106,6 +110,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private val stack = mutableStateListOf<Screen>(Screen.Loading("Starting…"))
     val screen get() = stack.last()
+    /** The pages from Home to this one, each by a name of its own. */
+    val places: List<String> get() = stack.mapIndexed { i, s -> "$i/$s" }
 
     var client: Client? by mutableStateOf(null)
         private set
@@ -163,6 +169,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Kept across screens so going back lands where you were. */
     val homeList = LazyListState()
     val homeRows = HashMap<String, LazyListState>()
+    private var homeOf: Pair<Library, State<List<HomeRow>>>? = null
+
+    /** What's on Home: kept while you're elsewhere, worked out again when something in it changes. */
+    fun home(lib: Library): State<List<HomeRow>> = homeOf?.takeIf { it.first === lib }?.second
+        ?: derivedStateOf { homeRows(this, lib) }.also { homeOf = lib to it }
+
     var homeFocus: String? = null
     val grids = mapOf(Kind.Movie to GridState(), Kind.Series to GridState())
     val streaming = StreamingState()
@@ -229,7 +241,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Returns false when there's nothing to go back to. */
     fun back(): Boolean {
         // Back first clears a search, like Escape on the desktop
-        if (query.isNotEmpty() && (screen == Screen.Home || screen is Screen.Grid)) {
+        if (query.isNotEmpty() && (screen == Screen.Home || screen is Screen.Grid || screen == Screen.Streaming)) {
             query = ""
             return true
         }
@@ -300,7 +312,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun loadLibrary() {
+    /** `quiet`: nobody asked, so nobody needs to hear that it didn't work. */
+    fun loadLibrary(quiet: Boolean = false) {
         val c = client ?: return
         if (library == null) {
             splash = true
@@ -328,6 +341,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 when {
                     it is Unauthorized -> signedOut(it.message)
                     library == null -> replace(Screen.Setup(it.message))
+                    !quiet -> toast("Couldn't refresh the library: ${it.message}")
                 }
             }
         }
@@ -680,7 +694,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun resumed() {
         // back from the background: titles may have been added or removed since
         val stale = System.currentTimeMillis() - loadedAt > 60_000
-        if (library != null && stale && !busy && screen !is Screen.Player) loadLibrary()
+        if (library != null && stale && !busy && screen !is Screen.Player) loadLibrary(quiet = true)
         val apk = waitingApk ?: return
         if (Updates.mayInstall(getApplication())) install(apk) else waitingApk = null
     }
@@ -743,8 +757,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         return progress.get(prefix() + id)
     }
 
-    fun save(id: String, pos: Double, dur: Double) {
-        progress.set(prefix() + id, pos, dur)
+    /** Whose progress [save] is writing: a title on the TV keeps its own when the profile changes. */
+    val viewer get() = prefix()
+
+    fun save(id: String, pos: Double, dur: Double, viewer: String = prefix()) {
+        progress.set(viewer + id, pos, dur)
         progress.flush()
     }
 

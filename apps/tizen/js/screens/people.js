@@ -105,7 +105,7 @@ export function profileScreen(model) {
           h("div", { style: "margin-left:28rem" },
             h("div", { class: "kicker mono teal" }, "Profile"),
             h("h1", null, name),
-            h("div", { class: "mono muted", style: "font-size:11rem;margin:4rem 0 14rem" }, (signedIn ? "Signed in to " : "Connected to ") + c.name + "  ·  " + c.base),
+            h("div", { class: "mono muted", style: "font-size:13rem;margin:4rem 0 14rem" }, (signedIn ? "Signed in to " : "Connected to ") + c.name + "  ·  " + c.base),
             h("div", { class: "btns" },
               model.profile ? button("switch", "Switch profile", () => model.switchProfile()) : null,
               signedIn ? button("signout", "Sign out", () => model.signOut()) : null,
@@ -127,7 +127,7 @@ export function profileScreen(model) {
             h("div", null, g[0], h("span", { class: "muted" }, fmtRuntime(g[1]))), h("i", { style: "width:" + (g[1] / max) * 100 + "%" })))) : null,
           panel("watching", "Watching", [["Movies", time(w.movieSecs)], ["TV shows", time(w.epSecs)], ["Started", w.started + " movies & episodes"]]
             .concat(w.shows.map(s => [s.item.title, s.done + " of " + s.of + " episodes · " + fmtRuntime(s.secs)])),
-          h("div", { class: "muted", style: "font-size:12rem" }, "Counted from your watch history on this server."))),
+          h("div", { class: "muted", style: "font-size:13rem" }, "Counted from your watch history on this server."))),
         signedIn ? h("section", { style: "margin-left:var(--edge);margin-right:var(--edge)" }, h("div", { class: "mono", style: "font-size:13rem;margin-bottom:10rem" }, "Your devices"), devices()) : null]));
   }
 

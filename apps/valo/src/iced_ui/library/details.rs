@@ -18,7 +18,7 @@ use crate::iced_ui::chrome::tip_below;
 use crate::iced_ui::icon::{self, Icon};
 use crate::iced_ui::images::Variant;
 use crate::iced_ui::spaced::mono;
-use crate::iced_ui::style::{self, black, c, BLACK, BOLD};
+use crate::iced_ui::style::{self, black, c, white, BLACK, BOLD};
 use crate::iced_ui::Job;
 use crate::ui::browse::details::{
     all_episodes, bitrate, bytes, date_long, date_short, file_name, merge, minutes, money,
@@ -336,6 +336,20 @@ pub(super) fn backdrop<'a>(
 ) -> Element<'a, Msg> {
     let bg = style::BG();
     let clear = Color { a: 0.0, ..bg };
+    // the light theme's dark words need the artwork faded to light, not to dark
+    let veil = move |a: u8| {
+        if theme::pal().light {
+            bg.scale_alpha(f32::from(a) / 255.0)
+        } else {
+            black(a)
+        }
+    };
+    // and more of it: gray words drown in mid-gray artwork
+    let cover = if theme::pal().light {
+        255 - dim / 3 * 2
+    } else {
+        255 - dim
+    };
     let mut layers: Vec<Element<'a, Msg>> = vec![container(space())
         .width(w)
         .height(h)
@@ -351,7 +365,7 @@ pub(super) fn backdrop<'a>(
                 .width(w)
                 .height(h)
                 .style(move |_| container::Style {
-                    background: Some(Background::Color(black(255 - dim))),
+                    background: Some(Background::Color(veil(cover))),
                     ..container::Style::default()
                 })
                 .into(),
@@ -371,7 +385,7 @@ pub(super) fn backdrop<'a>(
         container(space())
             .width(w * 0.5)
             .height(h)
-            .style(|_| fill_gradient(std::f32::consts::FRAC_PI_2, black(110), Color::TRANSPARENT))
+            .style(move |_| fill_gradient(std::f32::consts::FRAC_PI_2, veil(110), veil(0)))
             .into(),
     );
     layers.push(
@@ -467,7 +481,7 @@ pub(super) fn watchers_row<'a>(list: &[Watcher]) -> Option<Element<'a, Msg>> {
         stack(layers).width(w).height(2.0 * (r + 2.0)),
         text(watchers_text(list))
             .size(13.5)
-            .color(style::TEXT().scale_alpha(0.85)),
+            .color(style::soft(0.85)),
     ]
     .spacing(16)
     .align_y(Vertical::Center);
@@ -575,8 +589,8 @@ pub(super) fn hover_area<'a>(
 ) -> Element<'a, Msg> {
     mouse_area(content)
         .on_press(msg)
-        .on_enter(Msg::Hover(Some(key)))
-        .on_exit(Msg::Hover(None))
+        .on_enter(Msg::Hover(key.clone(), true))
+        .on_exit(Msg::Hover(key, false))
         .interaction(iced::mouse::Interaction::Pointer)
         .into()
 }
@@ -724,11 +738,7 @@ impl Library {
                     space().height(6),
                     text(m.name.clone())
                         .size(14)
-                        .color(if lit {
-                            style::TEXT()
-                        } else {
-                            style::TEXT().scale_alpha(0.9)
-                        })
+                        .color(if lit { style::TEXT() } else { style::soft(0.9) })
                         .wrapping(text::Wrapping::None),
                 ]
                 .align_x(Horizontal::Center);
@@ -824,10 +834,10 @@ impl Library {
         let mut words = column![text(item.title.clone())
             .font(BOLD)
             .size(14)
-            .color(style::TEXT())]
+            .color(Color::WHITE)]
         .spacing(4);
         if let Some(y) = item.year {
-            words = words.push(text(y.to_string()).size(11.5).color(style::MUTED()));
+            words = words.push(text(y.to_string()).size(11.5).color(white(170)));
         }
         let mut layers =
             vec![
@@ -886,7 +896,7 @@ impl Library {
             container(link(
                 "Back to movies",
                 13.0,
-                style::TEXT().scale_alpha(0.8),
+                style::soft(0.8),
                 Some((Icon::ChevronLeft, false)),
                 Msg::Back,
             ))
@@ -910,7 +920,7 @@ impl Library {
             kinds.push(item.genres.join(" · "));
         }
         let mut words: Column<'a, Msg> = column![
-            caps(&kinds.join("   ·   "), style::TEXT().scale_alpha(0.65)),
+            caps(&kinds.join("   ·   "), style::soft(0.65)),
             gap(8.0),
             title_art(item, env, (560.0, 96.0), 54.0),
             gap(14.0),
@@ -921,7 +931,7 @@ impl Library {
                 .push(
                     text(format!("“{}”", item.overview))
                         .size(17)
-                        .color(style::TEXT().scale_alpha(0.7)),
+                        .color(style::soft(0.7)),
                 )
                 .push(gap(16.0));
         }
@@ -974,7 +984,7 @@ impl Library {
                 .align_y(Vertical::Center),
             );
         }
-        let (label, resume) = play_label(item, env.progress, &|i| self.key(i));
+        let (label, resume) = play_label(item, env.progress, &|i| self.key(i), env.cfg.resume);
         let label = if label == "Play" {
             "Play movie".to_owned()
         } else {
@@ -1154,7 +1164,7 @@ impl Library {
         let mut words = column![text(item.title.clone())
             .font(BOLD)
             .size(24)
-            .color(style::TEXT())]
+            .color(Color::WHITE)]
         .spacing(8);
         if let Some(y) = item.year {
             words = words.push(text(y.to_string()).font(BOLD).size(14).color(gold));
@@ -1192,7 +1202,7 @@ impl Library {
     ) -> Element<'a, Msg> {
         let gold = c(GOLD());
         let plain = style::TEXT();
-        let faint = style::TEXT().scale_alpha(0.8);
+        let faint = style::soft(0.8);
         let opt = |v: Option<String>, color: Color, size: f32| v.map(|v| (v, color, size));
         let candidates = [
             (
@@ -1288,7 +1298,7 @@ impl Library {
                 critics = critics.push(gap(12.0)).push(
                     text(format!("“{}”", r.quote))
                         .size(16)
-                        .color(style::TEXT().scale_alpha(0.85)),
+                        .color(style::soft(0.85)),
                 );
                 let by: Vec<&str> = [r.source.as_deref(), r.score.as_deref()]
                     .into_iter()
@@ -1347,24 +1357,16 @@ impl Library {
         let mut words: Column<'a, Msg> = column![
             title_art(item, env, (380.0, 90.0), 54.0),
             gap(10.0),
-            text(meta.join("   ·   "))
-                .size(14)
-                .color(style::TEXT().scale_alpha(0.85)),
+            text(meta.join("   ·   ")).size(14).color(style::soft(0.85)),
             gap(10.0),
         ]
         .width(tw);
         if !item.overview.is_empty() {
             words = words
-                .push(clamp_text(
-                    &item.overview,
-                    15.0,
-                    style::TEXT().scale_alpha(0.85),
-                    3,
-                    tw,
-                ))
+                .push(clamp_text(&item.overview, 15.0, style::soft(0.85), 3, tw))
                 .push(gap(18.0));
         }
-        let (label, _) = play_label(item, env.progress, &|i| self.key(i));
+        let (label, _) = play_label(item, env.progress, &|i| self.key(i), env.cfg.resume);
         let (ic, colors) = play_look(item, (PRIMARY(), INK()));
         let mut buttons = row![
             fill_button(
@@ -1554,7 +1556,7 @@ impl Library {
         let open = Msg::Nav(View::Episode(series.id.clone(), ep.id.clone()));
         if lit {
             layers.push(outline(w, h, 6.0));
-            let play = button(container(icon::icon(Icon::Play, style::TEXT(), 24.0)).center(56))
+            let play = button(container(icon::icon(Icon::Play, Color::WHITE, 24.0)).center(56))
                 .width(56)
                 .height(56)
                 .padding(0)
@@ -1649,7 +1651,7 @@ impl Library {
             about = about.push(gap(14.0)).push(
                 text(item.overview.clone())
                     .size(14)
-                    .color(style::TEXT().scale_alpha(0.85)),
+                    .color(style::soft(0.85)),
             );
         }
         let mut left = column![panel(about)].width(cw);
@@ -1749,7 +1751,7 @@ impl Library {
             container(link(
                 &series.title,
                 13.0,
-                style::TEXT().scale_alpha(0.8),
+                style::soft(0.8),
                 Some((Icon::ChevronLeft, false)),
                 Msg::Back,
             ))
@@ -1789,7 +1791,7 @@ impl Library {
         layers.push(
             container(
                 column![
-                    caps(&code, style::TEXT().scale_alpha(0.7)),
+                    caps(&code, style::soft(0.7)),
                     gap(8.0),
                     text(ep.title.clone())
                         .font(BOLD)
@@ -1810,7 +1812,7 @@ impl Library {
                     link(
                         "Next",
                         13.0,
-                        style::TEXT().scale_alpha(0.8),
+                        style::soft(0.8),
                         Some((Icon::ArrowRight, true)),
                         Msg::Nav(View::Episode(series.id.clone(), n.id.clone())),
                     ),
@@ -1829,7 +1831,7 @@ impl Library {
         let (file, probed) = self.file_for(&ep.stream, ep.file.as_ref());
         let file = file.as_ref();
         let runtime = ep.duration.filter(|d| *d > 0.0).or(probed);
-        let faint = style::TEXT().scale_alpha(0.85);
+        let faint = style::soft(0.85);
         let mut facts = row![text(format!(
             "{} of {}",
             sxe(season.number, ep.number),
@@ -1872,11 +1874,7 @@ impl Library {
                 .push(gap(6.0))
                 .push(text(ep.title.clone()).font(BOLD).size(30))
                 .push(gap(12.0))
-                .push(
-                    text(ep.overview.clone())
-                        .size(16)
-                        .color(style::TEXT().scale_alpha(0.8)),
-                )
+                .push(text(ep.overview.clone()).size(16).color(style::soft(0.8)))
                 .push(gap(30.0));
         }
         let mut cells = Vec::new();
@@ -1969,11 +1967,7 @@ impl Library {
                         text(sxe(s.number, e.number)).size(11).color(style::MUTED()),
                         text(e.title.clone())
                             .size(14.5)
-                            .color(if lit {
-                                style::TEXT()
-                            } else {
-                                style::TEXT().scale_alpha(0.9)
-                            })
+                            .color(if lit { style::TEXT() } else { style::soft(0.9) })
                             .wrapping(text::Wrapping::None),
                     ]
                     .spacing(2)
@@ -1995,7 +1989,7 @@ impl Library {
             about = about.push(gap(10.0)).push(
                 text(series.overview.clone())
                     .size(14)
-                    .color(style::TEXT().scale_alpha(0.8)),
+                    .color(style::soft(0.8)),
             );
         }
         about = about.push(gap(14.0)).push(link(

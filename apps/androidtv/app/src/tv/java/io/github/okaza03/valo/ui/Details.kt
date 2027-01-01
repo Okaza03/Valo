@@ -55,10 +55,11 @@ import kotlinx.coroutines.launch
 @Composable
 fun DetailsScreen(model: AppModel, lib: Library, item: Item) {
     val play = remember { FocusRequester() }
+    val place = rememberPlace()
     LaunchedEffect(item.id) {
         // what the server's details are missing, from the addons; cast photos
         model.discover.wantItem(item)
-        runCatching { play.requestFocus() }
+        place.land(play)
     }
     val next = if (item.kind == Kind.Series) model.nextUp(item) else null
     // start on the season of the episode that's up next
@@ -82,6 +83,7 @@ fun DetailsScreen(model: AppModel, lib: Library, item: Item) {
                 // the TV scrolls a focused button to a third of the way down, which
                 // would cut off the title above the play buttons: show the top instead
                 Column(Modifier.padding(horizontal = EDGE).fillMaxWidth(0.55f).onFocusChanged {
+                    if (it.hasFocus) place.clear()
                     if (it.hasFocus) scope.launch {
                         delay(20)
                         list.animateScrollToItem(0)
@@ -89,7 +91,7 @@ fun DetailsScreen(model: AppModel, lib: Library, item: Item) {
                 }) {
                     MonoText(
                         (listOf(if (item.kind == Kind.Movie) "Movie" else "Series") + item.genres.take(3)).joinToString("  ·  "),
-                        12.sp, TEXT.copy(alpha = 0.65f),
+                        13.sp, TEXT.copy(alpha = 0.65f),
                     )
                     Spacer(Modifier.height(10.dp))
                     if (item.logo != null) {
@@ -162,7 +164,7 @@ fun DetailsScreen(model: AppModel, lib: Library, item: Item) {
                                 else -> "Ready to stream"
                             }
                             Spacer(Modifier.width(6.dp))
-                            Text("●  $status", color = GOLD, fontSize = 13.sp, maxLines = 1)
+                            Text("●  $status", color = GOLD, fontSize = 14.sp, maxLines = 1)
                         }
                     }
                 }
@@ -175,7 +177,7 @@ fun DetailsScreen(model: AppModel, lib: Library, item: Item) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         itemsIndexed(item.seasons) { i, s ->
-                            TvButton(s.label, { season = i }, selected = i == season)
+                            TvButton(s.label, { season = i }, place.mark("season/$i"), selected = i == season)
                         }
                     }
                 }
@@ -210,6 +212,7 @@ fun DetailsScreen(model: AppModel, lib: Library, item: Item) {
                                     // hold OK to play from the beginning
                                     onLongClick = { model.push(Screen.Player(item.id, ep.id, fromStart = true)) },
                                     onFocus = { focusedEp = ep },
+                                    modifier = place.mark("episode/${ep.id}"),
                                 )
                             }
                         }
@@ -230,7 +233,7 @@ fun DetailsScreen(model: AppModel, lib: Library, item: Item) {
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             items(people, key = { "${it.first}/${it.third}" }) { (name, photo, role) ->
-                                PersonCard(name, photo, role) { model.push(Screen.Person(name)) }
+                                PersonCard(name, photo, role, place.mark("person/$name/$role")) { model.push(Screen.Person(name)) }
                             }
                         }
                     }
@@ -245,7 +248,7 @@ fun DetailsScreen(model: AppModel, lib: Library, item: Item) {
                             contentPadding = PaddingValues(horizontal = EDGE),
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            items(similar, key = { it.id }) { i -> PosterCard(model, i) }
+                            items(similar, key = { it.id }) { i -> PosterCard(model, i, modifier = place.mark("like/${i.id}")) }
                         }
                     }
                 }
@@ -258,19 +261,19 @@ fun DetailsScreen(model: AppModel, lib: Library, item: Item) {
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
                 ) {
                     if (rows.isNotEmpty()) Panel(Modifier.weight(1f).widthIn(max = 560.dp)) {
-                        MonoText(if (item.kind == Kind.Movie) "File · Metadata" else "Info", 12.sp, TEAL)
+                        MonoText(if (item.kind == Kind.Movie) "File · Metadata" else "Info", 13.sp, TEAL)
                         InfoRows(rows) { k -> if (k in FILE_ROWS) GOLD else TEXT }
                     }
                     if (item.reviews.isNotEmpty()) {
                         Panel(Modifier.weight(1f)) {
-                            MonoText("From critics", 12.sp, MUTED)
+                            MonoText("From critics", 13.sp, MUTED)
                             for (r in item.reviews.take(3)) {
                                 Text(
                                     "“${r.quote}”", color = TEXT.copy(alpha = 0.85f), fontSize = 15.sp,
                                     fontStyle = FontStyle.Italic, maxLines = 4, overflow = TextOverflow.Ellipsis,
                                 )
                                 val by = listOfNotNull(r.source, r.score)
-                                if (by.isNotEmpty()) Text("— ${by.joinToString(" · ")}", color = MUTED, fontSize = 12.sp)
+                                if (by.isNotEmpty()) Text("— ${by.joinToString(" · ")}", color = MUTED, fontSize = 13.sp)
                             }
                         }
                     } else {
@@ -293,7 +296,7 @@ private fun EpisodeInfo(series: Item, season: Season, count: Int, ep: Episode) {
             ep.score?.let { add("★ %.1f".format(it)) }
             ep.file?.quality?.let { add(it) }
         }
-        Text(meta.joinToString("  ·  "), color = GOLD, fontSize = 13.sp)
+        Text(meta.joinToString("  ·  "), color = GOLD, fontSize = 14.sp)
         Spacer(Modifier.height(4.dp))
         Text(
             ep.title.ifEmpty { "Episode ${ep.number}" }, color = TEXT, fontSize = 18.sp, fontWeight = FontWeight.Bold,
@@ -305,14 +308,14 @@ private fun EpisodeInfo(series: Item, season: Season, count: Int, ep: Episode) {
         }
         if (series.rating != null) {
             Spacer(Modifier.height(4.dp))
-            MonoText(series.rating, 11.sp, MUTED)
+            MonoText(series.rating, 13.sp, MUTED)
         }
     }
 }
 
 /** A poster that opens its title; hold OK for My list. */
 @Composable
-fun PosterCard(model: AppModel, i: Item, sub: String? = i.year?.toString(), width: androidx.compose.ui.unit.Dp = 124.dp) {
+fun PosterCard(model: AppModel, i: Item, sub: String? = i.year?.toString(), width: androidx.compose.ui.unit.Dp = 124.dp, modifier: Modifier = Modifier) {
     WithMenu({ listOf(listItem(model, i)) }) { m, menu ->
         ArtCard(
             art = i.poster, title = i.title, sub = sub, width = width, ratio = 2f / 3f,
@@ -320,7 +323,7 @@ fun PosterCard(model: AppModel, i: Item, sub: String? = i.year?.toString(), widt
             watched = model.watched(i),
             onClick = { model.push(Screen.Details(i.id)) },
             onLongClick = menu,
-            modifier = m,
+            modifier = m.then(modifier),
         )
     }
 }

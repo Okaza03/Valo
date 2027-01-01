@@ -90,8 +90,8 @@ impl Library {
         let bg = style::BG();
         let url = item.backdrop.as_deref().or(item.poster.as_deref());
         let mut layers: Vec<Element<'a, Msg>> = Vec::new();
-        if url.and_then(|u| env.images.get(u, Variant::Full)).is_some() {
-            layers.push(cards::art(env.images, url, &item.title, w, h, 0.0));
+        if url.is_some_and(|u| !env.images.failed(u, Variant::Full)) {
+            layers.push(cards::banner(env.images, url, &item.title, w, h, 0.0));
         } else {
             let col = c(crate::util::color_for(&item.title));
             layers.push(
@@ -156,17 +156,13 @@ impl Library {
                 if skin == Skin::Apple { 58.0 } else { 52.0 },
             ))
             .push(space().height(8))
-            .push(
-                text(meta_line(item))
-                    .size(14)
-                    .color(style::TEXT().scale_alpha(0.75)),
-            );
+            .push(text(meta_line(item)).size(14).color(style::soft(0.75)));
         if !item.overview.is_empty() && skin != Skin::Apple {
             words = words
                 .push(space().height(10))
                 .push(text(shorten(&item.overview, 240)).size(16));
         }
-        let (label, restart) = play_label(item, env.progress, &|i| self.key(i));
+        let (label, restart) = play_label(item, env.progress, &|i| self.key(i), env.cfg.resume);
         let mut buttons = row![widgets::button_with(
             widgets::Kind::Primary,
             &label,
@@ -199,8 +195,8 @@ impl Library {
         self.banner_marks(&mut layers, at, w, h, h - 26.0);
         mouse_area(stack(layers).width(w).height(h))
             .on_press(Msg::Open(item.id.clone()))
-            .on_enter(Msg::RowOver(Some("hero".to_owned())))
-            .on_exit(Msg::RowOver(None))
+            .on_enter(Msg::RowOver("hero".to_owned(), true))
+            .on_exit(Msg::RowOver("hero".to_owned(), false))
             .interaction(iced::mouse::Interaction::Pointer)
             .into()
     }
@@ -258,7 +254,7 @@ impl Library {
         let bh = (bw * 0.36).clamp(240.0, 500.0);
         let paint = |it: &'a Item, dim: bool, aw: f32| -> Element<'a, Msg> {
             let url = it.backdrop.as_deref().or(it.poster.as_deref());
-            let art = cards::art(env.images, url, &it.title, aw, bh, rad);
+            let art = cards::banner(env.images, url, &it.title, aw, bh, rad);
             if !dim {
                 return art;
             }
@@ -312,7 +308,7 @@ impl Library {
             .push(space().height(6))
             .push(text(meta_line(item)).size(14).color(white(200)));
         if matches!(skin, Skin::Valo | Skin::Prime) {
-            let (label, _) = play_label(item, env.progress, &|i| self.key(i));
+            let (label, _) = play_label(item, env.progress, &|i| self.key(i), env.cfg.resume);
             words = words.push(space().height(14)).push(widgets::button_with(
                 widgets::Kind::Primary,
                 &label,
@@ -353,8 +349,8 @@ impl Library {
         strip = strip.push(
             mouse_area(banner)
                 .on_press(Msg::Open(item.id.clone()))
-                .on_enter(Msg::RowOver(Some("hero".to_owned())))
-                .on_exit(Msg::RowOver(None))
+                .on_enter(Msg::RowOver("hero".to_owned(), true))
+                .on_exit(Msg::RowOver("hero".to_owned(), false))
                 .interaction(iced::mouse::Interaction::Pointer),
         );
         if n > 1 && peek > 0.0 {
@@ -452,8 +448,8 @@ impl Library {
             strip = strip.push(crate::iced_ui::chrome::tip_below(
                 mouse_area(tile)
                     .on_press(Msg::Open(item.id.clone()))
-                    .on_enter(Msg::Hover(Some(key)))
-                    .on_exit(Msg::Hover(None))
+                    .on_enter(Msg::Hover(key.clone(), true))
+                    .on_exit(Msg::Hover(key, false))
                     .interaction(iced::mouse::Interaction::Pointer),
                 &item.title,
             ));
@@ -520,8 +516,8 @@ impl Library {
             r = r.push(
                 mouse_area(crate::iced_ui::grow::grow(tile, grow))
                     .on_press(Msg::GenreTile(g, movies))
-                    .on_enter(Msg::Hover(Some(key)))
-                    .on_exit(Msg::Hover(None))
+                    .on_enter(Msg::Hover(key.clone(), true))
+                    .on_exit(Msg::Hover(key, false))
                     .interaction(iced::mouse::Interaction::Pointer),
             );
         }

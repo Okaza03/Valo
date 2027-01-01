@@ -3,7 +3,7 @@
 //! profiles, admin and the arrivals popup. Ported from `crate::ui::browse`,
 //! in every app style (`layouts` and `styled` hold the other styles' pieces).
 mod admin;
-mod art;
+pub mod art;
 mod cards;
 mod details;
 mod discover;
@@ -22,7 +22,7 @@ use iced::widget::{
     button, column, container, pick_list, responsive, row, scrollable, space, stack, text,
     text_input,
 };
-use iced::{Background, Border, Color, Element, Length, Padding};
+use iced::{Background, Border, Color, Element, Length, Padding, Size};
 
 use super::icon::{self, Icon};
 use super::images::Images;
@@ -32,11 +32,13 @@ use super::widgets;
 use super::{Job, Out};
 use crate::api::{self, Client, Item, Kind, Me, Missing, Mode, ServerLayout, Unauthorized};
 use crate::config::{Config, Entry, Hidden, Progress, Watchlist};
+use crate::iced_ui::motion::{self, How, Leaving};
 use crate::sync::ListSync;
 use crate::ui::browse::{featured, maker, makers, next_up, play_items, shorten, shuffled, sort_by};
 use crate::ui::theme;
 use crate::ui::Action;
 use crate::util::{fmt_runtime, Waker};
+use art::{Placed, CLICKED};
 use cards::{Card, SIDE};
 
 /// The page's scrollable, put back at the top when another page opens.
@@ -69,7 +71,26 @@ pub enum View {
     Viewed,
 }
 
+/// The page just left, still there while the next one slides in or grows over it.
+struct Left {
+    view: View,
+    search: String,
+    /// How far down it was.
+    y: f32,
+    how: How,
+    at: Instant,
+}
+
 impl View {
+    /// Where `to` comes in from when both are in the menu: 1 from the right,
+    /// -1 from the left.
+    fn beside(&self, to: &View) -> Option<f32> {
+        let menu = [View::Home, View::Movies, View::Series, View::Streaming];
+        let at = |v: &View| menu.iter().position(|m| m == v);
+        let (from, to) = (at(self)?, at(to)?);
+        (from != to).then_some(if to > from { 1.0 } else { -1.0 })
+    }
+
     /// Pages opened from another page: Back returns to it.
     fn nested(&self) -> bool {
         matches!(
@@ -153,14 +174,16 @@ pub enum Msg {
     Hide(String),
     /// Add an item to My list, or take it off.
     Bookmark(String),
-    /// The pointer is over this card (its row and id), or none.
-    Hover(Option<String>),
+    /// The pointer came over this card (its row and id), or left it.
+    Hover(String, bool),
     /// Scroll a row (by its scrollable id) sideways by this much.
     Page(String, f32),
+    /// The page was scrolled to this offset.
+    PageAt(f32),
     /// A row was scrolled to this offset.
     Scrolled(String, f32),
-    /// The pointer is over this row (its key), or none.
-    RowOver(Option<String>),
+    /// The pointer came over this row (its key), or left it.
+    RowOver(String, bool),
     /// Open a card's "⋮" menu (by its key), or close it.
     CardMenu(Option<String>),
     Search(String),
@@ -214,6 +237,24 @@ pub struct Env<'a> {
     pub cfg: &'a Config,
 }
 
+/// A window narrower than this has no room for the server's and the profile's
+/// names in the title bar; one narrower than the next, not for the tabs either.
+pub const NARROW_BAR: f32 = 1200.0;
+const SMALL_BAR: f32 = 900.0;
+
+/// A page Back returns to, the way it was left.
+struct Place {
+    view: View,
+    search: String,
+    season: usize,
+    tab: Tab,
+    y: f32,
+    rows: std::collections::HashMap<String, f32>,
+    /// The picture that opened the next page, and how big this page was then.
+    picture: Option<Placed>,
+    size: Size,
+}
+
 pub struct Library {
     client: Client,
     user: Option<String>,
@@ -221,12 +262,15 @@ pub struct Library {
     profile: Option<api::Profile>,
     lib: Option<Arc<api::Library>>,
     loading: Option<Job<Result<api::Library>>>,
+    /// The last load, also one that failed: when the next is due.
     loaded_at: Option<Instant>,
+    /// The last load that worked, for the status line.
+    updated_at: Option<Instant>,
     error: Option<String>,
     missing: Option<Missing>,
     copied: bool,
     view: View,
-    history: Vec<View>,
+    history: Vec<Place>,
     /// Pages left with Back, for the mouse's forward button (latest last).
     ahead: Vec<View>,
     search: String,
@@ -247,6 +291,14 @@ pub struct Library {
     hovered: Option<String>,
     /// The profile menu is open.
     menu: bool,
+    /// How far down the page is scrolled, and how much of it shows.
+    page_y: f32,
+    /// The same for the page being drawn: one on its way out has its own.
+    drawn_y: std::cell::Cell<f32>,
+    left: Option<Left>,
+    page_size: std::cell::Cell<Size>,
+    /// Something was just clicked: tick at once for what it started.
+    poked: bool,
     /// How far each row is scrolled, by its scrollable id.
     row_offsets: std::collections::HashMap<String, f32>,
     /// The row the pointer is over.
@@ -300,6 +352,7 @@ impl Library {
             lib: None,
             loading: None,
             loaded_at: None,
+            updated_at: None,
             error: None,
             missing: None,
             copied: false,
@@ -318,6 +371,11 @@ impl Library {
             hero_since: Instant::now(),
             hovered: None,
             menu: false,
+            page_y: 0.0,
+            drawn_y: std::cell::Cell::new(0.0),
+            left: None,
+            page_size: std::cell::Cell::new(Size::new(1280.0, 1200.0)),
+            poked: false,
             row_offsets: std::collections::HashMap::new(),
             row_over: None,
             card_menu: None,
@@ -391,12 +449,14 @@ impl Library {
 
     /// Loading the library: tick quickly.
     pub fn busy(&self) -> bool {
-        self.loading.is_some()
+        self.poked
+            || self.loading.is_some()
             || self.me.is_some()
             || self.layout_task.is_some()
             || self.details_busy()
             || self.people_busy()
             || self.discover.working()
+            || matches!(&self.view, View::Person(n) if self.discover.films_loading(n))
             || (self.view == View::Admin && self.admin.busy())
     }
 
@@ -423,7 +483,44 @@ impl Library {
         cards::Hot {
             card: self.hovered.as_deref(),
             menu: self.card_menu.as_deref(),
+            near: None,
         }
+    }
+
+    /// [`hot`](Self::hot) for cards starting about `top` down the page: only
+    /// those near what shows are made. A screen to spare on each side covers
+    /// what `top` is off by, and scrolling.
+    pub(super) fn hot_near(&self, top: f32) -> cards::Hot<'_> {
+        let h = self.page_size.get().height;
+        let y = self.drawn_y.get() - top;
+        cards::Hot {
+            near: Some((y - h, y + 2.0 * h)),
+            ..self.hot()
+        }
+    }
+
+    /// Where the user is, for Back.
+    fn place(&self) -> Place {
+        Place {
+            view: self.view.clone(),
+            search: self.search.clone(),
+            season: self.season,
+            tab: self.tab,
+            y: self.page_y,
+            rows: self.row_offsets.clone(),
+            picture: None,
+            size: self.page_size.get(),
+        }
+    }
+
+    /// On a new page: nothing hovered, at the top.
+    fn arrive(&mut self) -> Out {
+        self.hovered = None;
+        self.row_over = None;
+        self.page_y = 0.0;
+        self.left = None;
+        let rows = self.row_offsets.drain().map(|(id, _)| (id, 0.0, 0.0));
+        Out::ScrollTo(rows.chain([(PAGE.to_owned(), 0.0, 0.0)]).collect())
     }
 
     fn go(&mut self, v: View) -> Out {
@@ -431,10 +528,13 @@ impl Library {
         if v == self.view && self.search.is_empty() {
             return Out::None;
         }
+        let title = matches!(v, View::Details(_) | View::Episode(..)) && self.view != View::Admin;
+        let picture = CLICKED.take().filter(|_| title);
         if v.nested() {
-            if v != self.view {
-                self.history.push(self.view.clone());
-            }
+            // from search results too, also those over this very page
+            let mut here = self.place();
+            here.picture.clone_from(&picture);
+            self.history.push(here);
             if let View::Details(_) = v {
                 self.season = usize::MAX;
                 self.tab = Tab::Episodes;
@@ -443,21 +543,59 @@ impl Library {
             self.history.clear();
         }
         self.ahead.clear(); // a new page: nothing to go forward to
-        self.view = v;
+        let side = self.view.beside(&v).filter(|_| self.search.is_empty());
+        let how = picture.map(How::Grow).or(side.map(How::Side));
+        let (from, y) = (std::mem::replace(&mut self.view, v), self.page_y);
         self.details_work();
-        self.search.clear();
-        self.hovered = None;
-        Out::Top(PAGE)
+        let search = std::mem::take(&mut self.search);
+        let out = self.arrive();
+        self.left = how.map(|how| Left {
+            view: from,
+            search,
+            y,
+            how,
+            at: Instant::now(),
+        });
+        out
     }
 
     fn back(&mut self) -> Out {
         if self.history.is_empty() && !self.view.nested() {
             return Out::None;
         }
-        let left = std::mem::replace(&mut self.view, self.history.pop().unwrap_or(View::Home));
-        self.ahead.push(left);
-        self.hovered = None;
-        Out::Top(PAGE)
+        self.card_menu = None;
+        let to = self.history.pop();
+        let to_view = to.as_ref().map_or(View::Home, |p| p.view.clone());
+        let (from, y) = (std::mem::replace(&mut self.view, to_view), self.page_y);
+        self.ahead.push(from.clone());
+        let top = self.arrive();
+        let Some(p) = to else {
+            return top;
+        };
+        self.search = p.search;
+        if self.view.nested() {
+            // elsewhere they don't matter, and the series that shrinks away keeps its own
+            (self.season, self.tab) = (p.season, p.tab);
+        }
+        // the same banner as when it was clicked
+        self.hero_since = Instant::now();
+        // in a window of another size the picture is somewhere else
+        let picture = p.picture.filter(|_| p.size == self.page_size.get());
+        self.left = picture.map(|picture| Left {
+            view: from,
+            search: String::new(),
+            y,
+            how: How::Shrink(picture),
+            at: Instant::now(),
+        });
+        if !self.search.is_empty() {
+            self.found = self.discover.search(Waker::none(), &self.search);
+        }
+        self.page_y = p.y;
+        let rows = p.rows.iter().map(|(id, x)| (id.clone(), *x, 0.0));
+        let to = rows.chain([(PAGE.to_owned(), 0.0, p.y)]).collect();
+        self.row_offsets = p.rows;
+        Out::ScrollTo(to)
     }
 
     /// The mouse's forward button: the page last left with Back.
@@ -471,7 +609,8 @@ impl Library {
         };
         self.card_menu = None;
         if v.nested() {
-            self.history.push(self.view.clone());
+            let here = self.place();
+            self.history.push(here);
         } else {
             self.history.clear();
         }
@@ -482,14 +621,14 @@ impl Library {
         self.view = v;
         self.details_work();
         self.search.clear();
-        self.hovered = None;
-        Out::Top(PAGE)
+        self.arrive()
     }
 
     /// Backspace or the mouse's back button, outside a text field.
     pub fn key_back(&mut self) -> Out {
         if !self.search.is_empty() {
             self.search.clear();
+            self.left = None;
             return Out::Top(PAGE);
         }
         // inside the admin page, its own sections first, then out of it
@@ -502,6 +641,7 @@ impl Library {
     /// Poll the background work: the library, the layout, the account, the
     /// lists' sync. Also turns the featured banner and refreshes the library.
     pub fn tick(&mut self, cfg: &Config, images: &mut Images) -> Out {
+        self.poked = false;
         let mut out = Out::None;
         self.lists.tick(
             Waker::none(),
@@ -555,8 +695,10 @@ impl Library {
                     if self.lib.is_none() {
                         images.set_client(Some(self.client.clone()));
                     }
+                    images.retry_failed();
                     self.lib = Some(Arc::new(lib));
                     self.loaded_at = Some(Instant::now());
+                    self.updated_at = self.loaded_at;
                 }
                 Err(e) if e.downcast_ref::<Unauthorized>().is_some() => {
                     return Out::Act(Action::NeedLogin(self.client.clone()));
@@ -574,6 +716,10 @@ impl Library {
             && self.loaded_at.is_some_and(|t| t.elapsed() > every)
         {
             self.reload();
+        }
+        if self.row_over.as_deref() == Some("hero") {
+            // somebody's reading it: a full turn once the mouse leaves
+            self.hero_since = Instant::now();
         }
         if self.hero_since.elapsed() > HERO_ROTATE && self.view == View::Home {
             self.hero = self.hero.wrapping_add(1);
@@ -666,6 +812,7 @@ impl Library {
             Msg::Films(f) => self.discover.film_filter = f,
             Msg::RemoteSeason(id, i) => self.discover.season = (id, i),
             Msg::Admin(m) => {
+                self.poked = true;
                 let asks = self.admin.update(m, &self.client, self.lib.as_deref());
                 if let Some(o) = self.admin_asks(asks) {
                     return o;
@@ -691,7 +838,8 @@ impl Library {
                         &lib,
                         &id,
                         ep.as_deref(),
-                        restart || !cfg.resume,
+                        restart,
+                        cfg.resume,
                         progress,
                         &key,
                     )
@@ -708,16 +856,18 @@ impl Library {
                 let key = self.key(&id);
                 self.watchlist.toggle(&key);
             }
-            Msg::Hover(k) => self.hovered = k,
+            Msg::Hover(k, over) => hover(&mut self.hovered, k, over),
             Msg::Page(id, dx) => return Out::ScrollBy(id, dx),
             Msg::Scrolled(id, x) => {
                 self.row_offsets.insert(id, x);
             }
-            Msg::RowOver(k) => self.row_over = k,
+            Msg::PageAt(y) => self.page_y = y,
+            Msg::RowOver(k, over) => hover(&mut self.row_over, k, over),
             Msg::CardMenu(k) => self.card_menu = k,
             Msg::Search(s) => {
                 let was = self.search.trim().is_empty();
                 self.search = s;
+                self.left = None;
                 self.hovered = None;
                 // start the wait for typing to pause, so ticks come quickly
                 self.found = self.discover.search(Waker::none(), &self.search);
@@ -785,12 +935,14 @@ impl Library {
     // ------------------------------------------------------------ the bar
 
     /// The title bar's left side: Back on nested pages, and the page tabs.
-    pub fn bar_left(&self) -> Element<'_, Msg> {
+    /// `w`: the window's width; a narrow one gets less.
+    pub fn bar_left(&self, w: f32) -> Element<'_, Msg> {
+        let small = w < SMALL_BAR;
         let searching = !self.search.is_empty();
         let mut r = row![].spacing(6).align_y(Vertical::Center);
         if self.view.nested() {
             r = r.push(crate::iced_ui::chrome::tip_below(
-                widgets::tab("‹ Back", false, Msg::Back),
+                widgets::tab(if small { "‹" } else { "‹ Back" }, false, Msg::Back),
                 "Backspace",
             ));
         }
@@ -803,6 +955,22 @@ impl Library {
             if !self.discover.shown.is_empty() {
                 tabs.push(("Streaming", View::Streaming));
             }
+            if small {
+                let names: Vec<&str> = tabs.iter().map(|t| t.0).collect();
+                let on = tabs
+                    .iter()
+                    .find(|t| !searching && self.view == t.1)
+                    .map(|t| t.0);
+                let go = move |name: &str| {
+                    let v = tabs.iter().find(|t| t.0 == name).map(|t| t.1.clone());
+                    Msg::Nav(v.unwrap_or(View::Home))
+                };
+                return r
+                    .push(picker(
+                        pick_list(names, on, go).placeholder("Pages").width(116),
+                    ))
+                    .into();
+            }
             for (label, v) in tabs {
                 let on = !searching && self.view == v;
                 r = r.push(widgets::tab(label, on, Msg::Nav(v)));
@@ -812,14 +980,20 @@ impl Library {
     }
 
     /// The title bar's search field.
-    pub fn search_field(&self) -> Element<'_, Msg> {
+    pub fn search_field(&self, w: f32) -> Element<'_, Msg> {
         let p = theme::pal();
         text_input("Search movies & shows", &self.search)
             .id(SEARCH)
             .on_input(Msg::Search)
             .size(14.5)
             .padding([6, 10])
-            .width(240)
+            .width(if w < SMALL_BAR {
+                110
+            } else if w < NARROW_BAR {
+                160
+            } else {
+                240
+            })
             .style(move |_, s| {
                 let border = match s {
                     text_input::Status::Focused { .. } => c(p.text),
@@ -848,6 +1022,7 @@ impl Library {
             return Out::None;
         }
         self.search.clear();
+        self.left = None;
         Out::Top(PAGE)
     }
 
@@ -866,16 +1041,26 @@ impl Library {
     }
 
     /// The profile button: avatar, name and a caret.
-    pub fn profile_button(&self) -> Element<'_, Msg> {
+    pub fn profile_button(&self, w: f32) -> Element<'_, Msg> {
         let name = self.shown_name();
         let open = self.menu;
+        let mut content = row![space().width(14), avatar(&name, 12.0), space().width(8)]
+            .align_y(Vertical::Center);
+        if w >= NARROW_BAR {
+            content = content
+                .push(
+                    crate::iced_ui::spaced::Spaced::new(
+                        name.to_uppercase(),
+                        11.5,
+                        11.5 * 0.14,
+                        MONO,
+                    )
+                    .color(style::TEXT()),
+                )
+                .push(space().width(12));
+        }
         let content = row![
-            space().width(14),
-            avatar(&name, 12.0),
-            space().width(8),
-            crate::iced_ui::spaced::Spaced::new(name.to_uppercase(), 11.5, 11.5 * 0.14, MONO)
-                .color(style::TEXT()),
-            space().width(12),
+            content,
             icon::icon(Icon::ChevronDown, style::MUTED(), 12.0),
             space().width(9),
         ]
@@ -895,15 +1080,15 @@ impl Library {
     }
 
     /// Where the profile button's left edge is, from the window's right.
-    fn profile_offset(&self) -> f32 {
+    fn profile_offset(&self, w: f32) -> f32 {
         let n = self.shown_name().chars().count() as f32;
         let label = n * 11.5 * 0.74 - 11.5 * 0.14;
-        let profile_w = label + 72.0;
+        let profile_w = if w < NARROW_BAR { 60.0 } else { label + 72.0 };
         3.0 * crate::iced_ui::chrome::BAR_H + 1.0 + profile_w
     }
 
     /// The open profile menu, under its button; a click elsewhere closes it.
-    pub fn menu_overlay(&self) -> Option<Element<'_, Msg>> {
+    pub fn menu_overlay(&self, w: f32) -> Option<Element<'_, Msg>> {
         if !self.menu {
             return None;
         }
@@ -960,7 +1145,7 @@ impl Library {
                 ..container::Style::default()
             }
         });
-        let right = (self.profile_offset() - 262.0).max(0.0);
+        let right = (self.profile_offset(w) - 262.0).max(0.0);
         let top = crate::iced_ui::chrome::BAR_H + 2.0;
         // a click outside closes it, and so does moving the pointer away: more
         // than SLACK past the menu (or its button above it), so a twitch doesn't
@@ -1007,11 +1192,15 @@ impl Library {
         let when = if self.loading.is_some() {
             "Loading library…".to_owned()
         } else {
-            match self.loaded_at.map(|t| t.elapsed().as_secs() / 60) {
+            let updated = match self.updated_at.map(|t| t.elapsed().as_secs() / 60) {
                 Some(0) => "Library updated just now".to_owned(),
                 Some(1) => "Library updated 1 min ago".to_owned(),
                 Some(m) => format!("Library updated {m} min ago"),
                 None => "Library not loaded".to_owned(),
+            };
+            match &self.error {
+                Some(_) if self.lib.is_some() => format!("Couldn't refresh  |  {updated}"),
+                _ => updated,
             }
         };
         let right = match &self.lib {
@@ -1059,45 +1248,45 @@ impl Library {
         responsive(move |size| {
             let left = if admin { 220.0 } else { 0.0 } + if side_nav { 216.0 } else { 0.0 };
             let w = size.width - left;
-            let page: Element<Msg> = if !self.search.trim().is_empty() {
-                self.search_page(lib, env, w)
-            } else {
-                match &self.view {
-                    View::Home => self.home(lib, env, w),
-                    View::Movies => self.grid_page(lib, Kind::Movie, env, w),
-                    View::Series => self.grid_page(lib, Kind::Series, env, w),
-                    View::Person(name) => self.person_page(lib, name, env, w),
-                    View::Profile => self.profile_page(lib, env, w),
-                    View::Streaming => self.streaming_page(lib, env, w),
-                    View::Admin => self.admin.view(
-                        &self.client,
-                        lib,
-                        env.images,
-                        self.user.as_deref().unwrap_or(""),
-                        w,
-                    ),
-                    View::Viewed => self.viewed_page(lib, env, w),
-                    View::Details(id) => match lib.find(id) {
-                        Some(item) if item.kind == Kind::Movie => {
-                            self.movie_page(lib, item, env, w)
-                        }
-                        Some(item) => self.series_page(lib, item, env, w),
-                        None => match self.discover.remote.get(id) {
-                            Some(item) => self.remote_page(lib, item, env, w),
-                            None => muted_center("This title isn't on the server any more"),
-                        },
-                    },
-                    View::Episode(_, ep) => match lib.find_episode(ep) {
-                        Some((s, si, ei)) => self.episode_page(s, si, ei, env, w),
-                        None => muted_center("This episode isn't on the server any more"),
-                    },
-                }
+            self.page_size.set(size);
+            let searching = !self.search.trim().is_empty();
+            let scrolls = |page| {
+                scrollable(column![page, space().height(40)])
+                    .id(PAGE)
+                    .on_scroll(|v| Msg::PageAt(v.absolute_offset().y))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .style(scroll_style)
             };
-            let page = scrollable(column![page, space().height(40)])
-                .id(PAGE)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(scroll_style);
+            // the page that's on its way out, as it was scrolled
+            let left = self
+                .left
+                .as_ref()
+                .filter(|l| !crate::iced_ui::ease::still() && l.at.elapsed() < motion::OPEN * 2);
+            let leaving = left.map(|l| {
+                self.drawn_y.set(l.y);
+                let page = if l.search.trim().is_empty() {
+                    self.page(lib, &l.view, env, w)
+                } else {
+                    self.search_page(lib, &l.search, env, w)
+                };
+                Leaving {
+                    page: scrolls(page).into(),
+                    how: l.how.clone(),
+                }
+            });
+            self.drawn_y.set(self.page_y);
+            let page = scrolls(if searching {
+                self.search_page(lib, &self.search, env, w)
+            } else {
+                self.page(lib, &self.view, env, w)
+            });
+            let page = motion::enter(
+                format!("{:?} {searching}", self.view),
+                Some(style::BG()),
+                page,
+            )
+            .after(leaving);
             let mut page: Element<Msg> = if admin {
                 row![
                     self.admin
@@ -1111,19 +1300,53 @@ impl Library {
             if side_nav {
                 page = row![self.nav_sidebar(env), page].into();
             }
-            if self.card_menu.is_some() {
-                // a click outside the open menu closes it
-                stack![
-                    page,
-                    iced::widget::mouse_area(space().width(Length::Fill).height(Length::Fill))
-                        .on_press(Msg::CardMenu(None)),
-                ]
-                .into()
-            } else {
-                page
-            }
+            // a click outside the open menu closes it; always a stack, so that
+            // the page keeps its place
+            let outside = self.card_menu.is_some().then(|| {
+                iced::widget::mouse_area(space().width(Length::Fill).height(Length::Fill))
+                    .on_press(Msg::CardMenu(None))
+            });
+            stack![page, outside].into()
         })
         .into()
+    }
+
+    /// The page of `view`, without what scrolls it.
+    fn page<'a>(
+        &'a self,
+        lib: &'a api::Library,
+        view: &'a View,
+        env: Env<'a>,
+        w: f32,
+    ) -> Element<'a, Msg> {
+        match view {
+            View::Home => self.home(lib, env, w),
+            View::Movies => self.grid_page(lib, Kind::Movie, env, w),
+            View::Series => self.grid_page(lib, Kind::Series, env, w),
+            View::Person(name) => self.person_page(lib, name, env, w),
+            View::Profile => self.profile_page(lib, env, w),
+            View::Streaming => self.streaming_page(lib, env, w),
+            View::Admin => self.admin.view(
+                &self.client,
+                lib,
+                env.images,
+                self.user.as_deref().unwrap_or(""),
+                w,
+            ),
+            View::Viewed => self.viewed_page(lib, env, w),
+            View::Details(id) => match lib.find(id) {
+                Some(item) if item.kind == Kind::Movie => self.movie_page(lib, item, env, w),
+                Some(item) => self.series_page(lib, item, env, w),
+                None => match self.discover.remote.get(id) {
+                    Some(item) => self.remote_page(lib, item, env, w),
+                    None => muted_center("This title isn't on the server any more"),
+                },
+            },
+            View::Episode(_, ep) => match lib.find_episode(ep) {
+                Some((s, si, ei)) => self.episode_page(s, si, ei, env, w),
+                None => muted_center("This episode isn't on the server any more"),
+            },
+        }
     }
 
     /// Loading, or why it couldn't.
@@ -1185,10 +1408,13 @@ impl Library {
             return self.home_grid(lib, env, w);
         }
         let mut page = column![];
+        // about how far down the next row starts
+        let top = std::cell::Cell::new(0.0);
         let feat = featured(lib, &self.shuffle);
         if !feat.is_empty() && lay.hero != theme::Hero::None && self.layout.shows("featured") {
             let i = self.hero.rem_euclid(feat.len() as isize) as usize;
             let at = (i, feat.len());
+            top.set((w * 0.46).clamp(260.0, 780.0));
             page = page.push(match lay.hero {
                 theme::Hero::FullBleed => self.hero_full(feat[i], at, env, w),
                 _ => self.hero_carousel(&feat, i, env, w),
@@ -1197,10 +1423,13 @@ impl Library {
         if lay.genre_tiles && self.layout.shows("genre_tiles") {
             if let Some(t) = self.genre_tiles(lib, w) {
                 page = page.push(t);
+                top.set(top.get() + 150.0);
             }
         }
         let row_of = |title: &str, cards: &[Card], wide: bool, all: Option<View>| {
-            self.row(env, title, cards, wide, all.map(Msg::Nav), w)
+            let hot = self.hot_near(top.get());
+            top.set(top.get() + cards::row_height(wide));
+            self.row(env, title, cards, wide, all.map(Msg::Nav), w, hot)
         };
         // the admin's addon catalogs go after the first five rows
         let catalogs = self.catalog_rows(lib, env);
@@ -1257,6 +1486,7 @@ impl Library {
                     rated.sort_by(|a, b| b.score.unwrap_or(0.0).total_cmp(&a.score.unwrap_or(0.0)));
                     if lay.top10 {
                         page = page.push(self.top10_row(&rated, env, env.progress));
+                        top.set(top.get() + cards::row_height(false));
                         continue;
                     }
                     let cards = self.poster_cards(rated.into_iter().take(24), env.progress);
@@ -1299,7 +1529,8 @@ impl Library {
     }
 
     /// A titled row of cards that pages sideways.
-    pub(super) fn row<'a>(
+    #[allow(clippy::too_many_arguments)]
+    fn row<'a>(
         &self,
         env: Env<'a>,
         title: &str,
@@ -1307,6 +1538,7 @@ impl Library {
         wide: bool,
         all: Option<Msg>,
         w: f32,
+        hot: cards::Hot<'_>,
     ) -> Element<'a, Msg> {
         let id = format!("row\u{1f}{title}");
         cards::row_of(
@@ -1314,7 +1546,7 @@ impl Library {
             title,
             cards,
             wide,
-            self.hot(),
+            hot,
             all,
             w,
             self.row_offsets.get(&id).copied().unwrap_or(0.0),
@@ -1523,9 +1755,7 @@ impl Library {
         };
         let mut controls = row![
             widgets::label("Sort", 11.0),
-            space().width(10),
             picker(pick_list(sorts, current, Msg::Sort).width(170)),
-            space().width(16),
             crate::iced_ui::chrome::tip_below(
                 widgets::button_with(
                     widgets::Kind::Small,
@@ -1536,28 +1766,35 @@ impl Library {
                 "Sort direction",
             ),
         ]
+        .spacing(14)
         .align_y(Vertical::Center);
         if !genres.is_empty() {
             let mut opts = vec![ALL_GENRES.to_owned()];
             opts.extend(genres);
             let current = genre.cloned().unwrap_or_else(|| ALL_GENRES.to_owned());
-            controls = controls
-                .push(space().width(24))
-                .push(widgets::label("Genre", 11.0))
-                .push(space().width(10))
-                .push(picker(
-                    pick_list(opts, Some(current), Msg::Genre).width(170),
-                ));
-        }
-        let head = row![chips, space::horizontal(), controls]
-            .align_y(Vertical::Center)
-            .padding(
-                Padding::default()
-                    .left(SIDE - 22.0)
-                    .right(SIDE - 22.0)
-                    .top(18.0)
-                    .bottom(36.0),
+            controls = controls.push(
+                row![
+                    widgets::label("Genre", 11.0),
+                    space().width(10),
+                    picker(pick_list(opts, Some(current), Msg::Genre).width(170)),
+                ]
+                .align_y(Vertical::Center),
             );
+        }
+        let head: Element<Msg> = if w < 1120.0 {
+            column![chips, controls.wrap()].spacing(12).into()
+        } else {
+            row![chips, space::horizontal(), controls]
+                .align_y(Vertical::Center)
+                .into()
+        };
+        let head = container(head).width(Length::Fill).padding(
+            Padding::default()
+                .left(SIDE - 22.0)
+                .right(SIDE - 22.0)
+                .top(18.0)
+                .bottom(36.0),
+        );
         if items.is_empty() {
             return column![head, space().height(4), muted_center("Nothing here")].into();
         }
@@ -1572,11 +1809,21 @@ impl Library {
         } else {
             "series"
         };
-        column![head, cards::grid(env.images, &cards, w, self.hot(), salt)].into()
+        column![
+            head,
+            cards::grid(env.images, &cards, w, self.hot_near(90.0), salt)
+        ]
+        .into()
     }
 
-    fn search_page<'a>(&'a self, lib: &'a api::Library, env: Env<'a>, w: f32) -> Element<'a, Msg> {
-        let q = self.search.trim().to_lowercase();
+    fn search_page<'a>(
+        &'a self,
+        lib: &'a api::Library,
+        search: &str,
+        env: Env<'a>,
+        w: f32,
+    ) -> Element<'a, Msg> {
+        let q = search.trim().to_lowercase();
         let hits: Vec<&Item> = lib
             .all()
             .filter(|i| {
@@ -1594,7 +1841,7 @@ impl Library {
         people.sort_by_key(|d| d.to_lowercase());
         people.dedup();
         let mut page = column![row![
-            mono(&format!("Results for “{}”", self.search.trim()), 13.0),
+            mono(&format!("Results for “{}”", search.trim()), 13.0),
             mono(&hits.len().to_string(), 13.0).color(style::MUTED()),
         ]
         .spacing(10)
@@ -1623,9 +1870,25 @@ impl Library {
         let none_here = hits.is_empty();
         if !none_here {
             let cards = self.poster_cards(hits.into_iter(), env.progress);
-            page = page.push(cards::grid(env.images, &cards, w, self.hot(), "search"));
+            page = page.push(cards::grid(
+                env.images,
+                &cards,
+                w,
+                self.hot_near(90.0),
+                "search",
+            ));
         }
         page.push(self.search_beyond(lib, env, w, none_here)).into()
+    }
+}
+
+/// The pointer came over or left `key`. Moving left along a row, the card
+/// entered reports before the one left does: that one mustn't clear it.
+fn hover(slot: &mut Option<String>, key: String, over: bool) {
+    if over {
+        *slot = Some(key);
+    } else if slot.as_ref() == Some(&key) {
+        *slot = None;
     }
 }
 
@@ -1782,5 +2045,30 @@ pub(super) fn scroll_style(_: &iced::Theme, s: scrollable::Status) -> scrollable
             shadow: iced::Shadow::default(),
             icon: Color::WHITE,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{hover, View};
+
+    #[test]
+    fn menu_pages_come_in_from_their_side() {
+        assert_eq!(View::Home.beside(&View::Series), Some(1.0));
+        assert_eq!(View::Streaming.beside(&View::Movies), Some(-1.0));
+        assert_eq!(View::Movies.beside(&View::Movies), None);
+        assert_eq!(View::Home.beside(&View::Details("x".into())), None);
+    }
+
+    #[test]
+    fn leaving_a_card_keeps_the_next_ones_hover() {
+        let mut at = None;
+        hover(&mut at, "b".into(), true);
+        // moving left: "a" is entered before "b" is left
+        hover(&mut at, "a".into(), true);
+        hover(&mut at, "b".into(), false);
+        assert_eq!(at.as_deref(), Some("a"));
+        hover(&mut at, "a".into(), false);
+        assert_eq!(at, None);
     }
 }

@@ -4,6 +4,12 @@
 // server's admin picked. Hold OK on a card for its menu.
 package io.github.okaza03.valo.ui
 
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.Crossfade
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,12 +54,23 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun HomeScreen(model: AppModel, lib: Library) {
-    // worked out again when something in it changes, not on every press of the remote
-    val rows by remember(lib) { derivedStateOf { homeRows(model, lib) } }
+    val rows by model.home(lib)
     var focused by remember { mutableStateOf(rows.firstOrNull()?.cards?.firstOrNull()?.item) }
     val target = model.homeFocus?.takeIf { k -> rows.any { r -> r.cards.any { it.key == k } } }
         ?: rows.firstOrNull()?.cards?.firstOrNull()?.key
+    // what the top shows: the focused title, once the remote rests on it
+    var rested by remember { mutableStateOf(focused) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { focused }.collectLatest {
+            delay(200)
+            rested = it
+        }
+    }
     val requester = remember { FocusRequester() }
+    // the page's first card, and whether focus is past it: Back goes there before it leaves the app
+    val top = remember { FocusRequester() }
+    val firstKey = rows.firstOrNull()?.cards?.firstOrNull()?.key
+    var deep by remember { mutableStateOf(target != firstKey) }
     val scope = rememberCoroutineScope()
     // again after a search, which replaced the rows
     LaunchedEffect(model.query.isBlank()) {
@@ -72,10 +89,19 @@ fun HomeScreen(model: AppModel, lib: Library) {
         if (firstRow == "Continue watching" && model.homeList.firstVisibleItemIndex <= 1) model.homeList.scrollToItem(0)
     }
 
+    BackHandler(deep && model.query.isBlank()) {
+        deep = false
+        scope.launch {
+            model.homeList.scrollToItem(0)
+            rows.firstOrNull()?.let { model.homeRows[it.key] }?.scrollToItem(0)
+            top.focusSoon()
+        }
+    }
+
     Box(Modifier.fillMaxSize().background(BG)) {
-        if (model.query.isBlank()) FocusedBackdrop { focused }
+        if (model.query.isBlank()) Fading(rested) { Backdrop(it?.backdrop ?: it?.poster) }
         LibraryPage(model, lib, Screen.Home) { Column(Modifier.fillMaxSize()) {
-            Hero { focused }
+            Box(Modifier.fillMaxWidth().height(190.dp)) { Fading(rested) { Hero(it) } }
             if (rows.isEmpty()) {
                 Text(
                     "No movies or series were found on this server.",
@@ -90,8 +116,9 @@ fun HomeScreen(model: AppModel, lib: Library) {
             ) {
                 items(rows, key = { it.key }) { row ->
                     val state = model.homeRows.getOrPut(row.key) { LazyListState() }
-                    CardRow(row, state, target, requester, onFocus = { card ->
+                    CardRow(row, state, target, requester, firstKey, top, onFocus = { card ->
                         focused = card.item
+                        deep = card.key != firstKey
                         model.homeFocus = card.key
                     }, onClick = { model.push(it.open) }, menu = { card ->
                         if (card.removable) {
@@ -116,26 +143,16 @@ fun HomeScreen(model: AppModel, lib: Library) {
     }
 }
 
-// `focused` is read in these two alone, so moving between cards doesn't redraw every row
-
-/** The focused title's artwork, once the remote rests on it: running along a row would load one per card. */
+/** One title fading into the next: its artwork and its text together. */
 @Composable
-private fun BoxScope.FocusedBackdrop(focused: () -> Item?) {
-    val item = focused()
-    val url = item?.backdrop ?: item?.poster
-    var shown by remember { mutableStateOf(url) }
-    LaunchedEffect(url) {
-        delay(200)
-        shown = url
-    }
-    Backdrop(shown)
+private fun Fading(item: Item?, content: @Composable BoxScope.(Item?) -> Unit) {
+    Crossfade(item, animationSpec = tween(if (potato) 0 else 350), label = "title") { Box(Modifier.fillMaxSize()) { content(it) } }
 }
 
 /** The focused title, large. */
 @Composable
-private fun Hero(focused: () -> Item?) {
-    val item = focused()
-    Column(Modifier.fillMaxWidth().height(190.dp).padding(start = EDGE, top = 8.dp)) {
+private fun Hero(item: Item?) {
+    Column(Modifier.fillMaxSize().padding(start = EDGE, top = 8.dp)) {
         if (item == null) return@Column
         if (item.logo != null) {
             Logo(item.logo, item.title, Modifier.height(80.dp).width(320.dp))
@@ -161,12 +178,14 @@ private fun CardRow(
     state: LazyListState,
     target: String?,
     requester: FocusRequester,
+    firstKey: String?,
+    top: FocusRequester,
     onFocus: (HomeCard) -> Unit,
     onClick: (HomeCard) -> Unit,
     menu: (HomeCard) -> List<MenuItem>,
 ) {
     Column {
-        MonoText(row.title, 13.sp, modifier = Modifier.padding(start = EDGE, bottom = 10.dp))
+        MonoText(row.title, 14.sp, modifier = Modifier.padding(start = EDGE, bottom = 10.dp))
         LazyRow(
             state = state,
             contentPadding = PaddingValues(horizontal = EDGE),
@@ -185,7 +204,7 @@ private fun CardRow(
                         onLongClick = open,
                         onFocus = { onFocus(card) },
                         focusRequester = if (card.key == target) requester else null,
-                        modifier = m,
+                        modifier = if (card.key == firstKey) m.focusRequester(top) else m,
                     )
                 }
             }

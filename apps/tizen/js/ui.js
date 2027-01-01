@@ -5,6 +5,7 @@ import { cardRow, cardHeight, emptyRows, fillRows } from "./rows.js";
 import { inProgress, fraction, subOf } from "./model.js";
 import { isRemote } from "./discover.js";
 import { prefs } from "./store.js";
+import { resume } from "./artwork.js";
 import { focus, focusKey, focused, saveScroll, restoreScroll, move, topLayer } from "./focus.js";
 
 /**
@@ -48,6 +49,7 @@ export class Page {
     if (topLayer() === this.el) focusKey(this.lastKey, this.firstKey());
     if (this.afterFocus) this.afterFocus();
     fillRows(this.el);
+    resume(this.el);
   }
 
   update() {
@@ -175,7 +177,7 @@ export function choice(k, label, options, is, onpick) {
   const box = h("div", { k, class: "choice", onclick: () => menu(options.map(o => ({
     text: o[1], selected: o === now, onclick: () => onpick(o[0]),
   })), box, box) }, h("span", { class: "one" }, now ? now[1] : ""), h("span", null, "▾"));
-  return [h("div", { class: "mono muted", style: "font-size:11rem;margin:0 10rem 0 24rem" }, label), box];
+  return [h("div", { class: "mono muted", style: "font-size:13rem;margin:0 10rem 0 24rem" }, label), box];
 }
 
 /** "Add to My list" or "Remove from My list"; a title that isn't on the server can only be opened. */

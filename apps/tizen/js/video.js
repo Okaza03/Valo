@@ -110,6 +110,8 @@ class AvPlayer {
 
   load(url, start) {
     const av = this.av, on = this.on;
+    // leaving before the TV gets there must not save the beginning
+    this.pos = start || 0;
     try {
       av.open(url);
       av.setDisplayRect(0, 0, window.innerWidth, window.innerHeight);

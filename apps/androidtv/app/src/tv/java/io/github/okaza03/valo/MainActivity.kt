@@ -1,5 +1,6 @@
 package io.github.okaza03.valo
 
+import io.github.okaza03.valo.ui.Pages
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
@@ -99,6 +100,7 @@ class MainActivity : ComponentActivity() {
 
     // the remote's keys go to the player even when focus slipped off it (see PlayerKeys)
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (PlayerKeys.onKey?.invoke(event) == true) return true
         val hold = PlayerKeys.onHold
         if (hold != null && event.keyCode == KeyEvent.KEYCODE_CAPTIONS) {
             if (event.action == KeyEvent.ACTION_UP) hold()
@@ -153,7 +155,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun App(model: AppModel) {
     val lib = model.library
-    when (val s = model.screen) {
+    Pages(model) { s -> when (s) {
         is Screen.Loading -> LoadingScreen(s.message)
         is Screen.Setup -> SetupScreen(model, s.error)
         is Screen.Login -> LoginScreen(model, s.error)
@@ -169,5 +171,5 @@ private fun App(model: AppModel) {
         is Screen.Person -> if (lib != null) PersonScreen(model, lib, s.name)
         Screen.Profile -> if (lib != null) ProfileScreen(model, lib)
         Screen.Streaming -> if (lib != null) StreamingScreen(model, lib)
-    }
+    } }
 }

@@ -18,6 +18,8 @@ pub struct SeekBar<M> {
     pub dur: f64,
     /// Bar height, resting and hovered.
     pub thickness: (f32, f32),
+    /// How opaque it all is, for the controls' fade.
+    pub alpha: f32,
     pub played: Color,
     pub knob: Option<Color>,
     /// The button row layout always shows the knob.
@@ -115,7 +117,7 @@ impl<M: Clone> canvas::Program<M> for SeekBar<M> {
                 (th / 2.0).into(),
             )
         };
-        f.fill(&track(bar.width), style::white(60));
+        f.fill(&track(bar.width), style::white(60).scale_alpha(self.alpha));
         let frac = if self.dur > 0.0 {
             (self.shown / self.dur).clamp(0.0, 1.0) as f32
         } else {
@@ -123,12 +125,15 @@ impl<M: Clone> canvas::Program<M> for SeekBar<M> {
         };
         let played_x = bar.width * frac;
         if played_x > 0.0 {
-            f.fill(&track(played_x), self.played);
+            f.fill(&track(played_x), self.played.scale_alpha(self.alpha));
         }
         if let Some(k) = self.knob {
             if hot || self.always_knob {
                 let r = if hot { 8.0 } else { 6.5 };
-                f.fill(&Path::circle(Point::new(played_x, cy), r), k);
+                f.fill(
+                    &Path::circle(Point::new(played_x, cy), r),
+                    k.scale_alpha(self.alpha),
+                );
             }
         }
         if let Some(x) = hover.filter(|_| self.dur > 0.0) {

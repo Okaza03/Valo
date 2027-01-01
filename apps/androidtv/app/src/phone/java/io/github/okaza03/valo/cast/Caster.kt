@@ -33,10 +33,12 @@ import io.github.okaza03.valo.ui.ADDON_SUBS
 import io.github.okaza03.valo.ui.subLabel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -47,9 +49,15 @@ private const val SAVE_EVERY_MS = 5_000L
 /** The TV lost the connection, which says nothing about the file (MediaError.DetailedErrorCode). */
 private const val MEDIA_NETWORK = 103
 private const val SKIP_WAIT_MS = 500L
+/** Subtitles wait this long to hear where a converted video really starts. */
+private const val START_WAIT_S = 15L
 
 /** What's on the TV. */
-data class Casting(val itemId: String, val episodeId: String?, val title: String, val sub: String?, val art: String?) {
+data class Casting(
+    val itemId: String, val episodeId: String?, val title: String, val sub: String?, val art: String?,
+    /** Who started it: it stays their progress when the phone moves to another profile. */
+    val viewer: String,
+) {
     val key get() = episodeId ?: itemId
 }
 
@@ -100,7 +108,14 @@ class Caster(private val app: Application, private val model: AppModel) {
     private var failed = false
     private var errorCode: Int? = null
     /** How the title on the TV was started, to start it again another way. */
-    private class Start(val url: String, val auth: String?, var toH264: Boolean, val codec: String?, val meta: MediaMetadata, val tracks: List<MediaTrack>, val active: LongArray, val base: String, val durationMs: Long) {
+    private class Start(
+        val url: String, val auth: String?, var toH264: Boolean, val codec: String?, val meta: MediaMetadata,
+        /** Grows when the addons answer. */
+        var subs: List<Pair<Subtitle, Lazy<SubTrack>>>,
+        var active: LongArray, val base: String, val durationMs: Long,
+    ) {
+        /** How many of `subs` the TV knows about; picking a later one starts the title again with all of them. */
+        var told = 0
         /** Kept between seeks, so its index isn't fetched each time. */
         var file: ServerFile? = null
     }
@@ -116,6 +131,8 @@ class Caster(private val app: Application, private val model: AppModel) {
     /** The file on the TV: "mkv / hevc / eac3". */
     private var fileInfo: String? = null
     private var fileChannels: Int? = null
+    /** A title on its way to the TV. */
+    private var loading: Job? = null
     /** A seek waiting to see if another comes. */
     private var skip: Job? = null
     /** Where this title started, for the next try. */
@@ -170,6 +187,8 @@ class Caster(private val app: Application, private val model: AppModel) {
     }
 
     private val progress = RemoteMediaClient.ProgressListener { pos, dur ->
+        // still about the title before, while the next one is prepared
+        if (now != null && started == null) return@ProgressListener
         if (skip == null) positionMs = pos + offsetMs
         durationMs = started?.durationMs?.takeIf { stereo && it > 0 } ?: dur
         val at = System.currentTimeMillis()
@@ -210,6 +229,7 @@ class Caster(private val app: Application, private val model: AppModel) {
     }
 
     private fun detach() {
+        loading?.cancel()
         session?.remoteMediaClient?.let {
             it.unregisterCallback(callback)
             it.removeProgressListener(progress)
@@ -278,22 +298,24 @@ class Caster(private val app: Application, private val model: AppModel) {
     private fun save() {
         val n = now ?: return
         val dur = durationMs.takeIf { it > 0 } ?: return
-        model.save(n.key, positionMs / 1000.0, dur / 1000.0)
+        model.save(n.key, positionMs / 1000.0, dur / 1000.0, n.viewer)
     }
 
     private fun finished() {
         val n = now ?: return
         if (ended == n.key) return
         ended = n.key
-        durationMs.takeIf { it > 0 }?.let { model.save(n.key, it / 1000.0, it / 1000.0) }
+        durationMs.takeIf { it > 0 }?.let { model.save(n.key, it / 1000.0, it / 1000.0, n.viewer) }
         val on = (model.screen as? Screen.Player)?.let { (it.episodeId ?: it.itemId) == n.key } == true
         val item = model.library?.find(n.itemId)
         val next = n.episodeId?.let { id -> item?.let { model.episodeAfter(it, id) } }
         if (item != null && next != null) {
-            play(item, next.id, fromStart = true)
+            play(item, next.id, fromStart = true, n.viewer)
             if (on) model.swap(Screen.Player(item.id, next.id))
         } else {
             now = null
+            // nothing more to send: let the Wi-Fi and the processor rest
+            CastService.end(app)
             model.playerClosed()
             if (on) model.back()
         }
@@ -303,8 +325,8 @@ class Caster(private val app: Application, private val model: AppModel) {
         runCatching { s.castDevice?.let { if (it.hasIPv4Address()) it.ipAddress else it.inetAddress } }.getOrNull()
 
     /** The subtitles as tracks, each made into WebVTT when the TV first asks for it. */
-    private fun subtitleTracks(subs: List<Subtitle>, c: Client, base: String): List<MediaTrack> = subs.mapIndexed { i, sub ->
-        val path = proxy.add("text/vtt; charset=utf-8") { SubTrack.load(c, sub).toVtt().toByteArray() }
+    private fun subtitleTracks(subs: List<Pair<Subtitle, Lazy<SubTrack>>>, base: String, fromMs: () -> Long): List<MediaTrack> = subs.mapIndexed { i, (sub, file) ->
+        val path = proxy.add("text/vtt; charset=utf-8") { file.value.toVtt(fromMs()).toByteArray() }
         MediaTrack.Builder(i + 1L, MediaTrack.TYPE_TEXT)
             .setName(subLabel(sub))
             .setSubtype(MediaTrack.SUBTYPE_SUBTITLES)
@@ -315,7 +337,7 @@ class Caster(private val app: Application, private val model: AppModel) {
     }
 
     /** Start a title on the TV. `fromStart` ignores the resume point. */
-    fun play(item: Item, episodeId: String?, fromStart: Boolean) {
+    fun play(item: Item, episodeId: String?, fromStart: Boolean, viewer: String = model.viewer) {
         val s = session ?: return
         val c = model.client ?: return
         val episode = episodeId?.let { id -> item.episodes.find { it.id == id } }
@@ -327,6 +349,10 @@ class Caster(private val app: Application, private val model: AppModel) {
         }
         val art = item.poster ?: item.backdrop
         save()
+        // one still being prepared would replace this one on the TV
+        loading?.cancel()
+        skip?.cancel()
+        skip = null
         ended = null
         error = null
         failed = false
@@ -337,7 +363,7 @@ class Caster(private val app: Application, private val model: AppModel) {
         positionMs = 0
         durationMs = 0
         tracks = emptyList()
-        now = Casting(item.id, episode?.id, item.title, sub, art)
+        now = Casting(item.id, episode?.id, item.title, sub, art, viewer)
         val start = if (fromStart) 0.0 else model.entry(key)?.takeIf { it.inProgress }?.pos ?: 0.0
         startMs = (start * 1000).toLong()
         started = null
@@ -345,14 +371,17 @@ class Caster(private val app: Application, private val model: AppModel) {
         offsetMs = 0
         val lang = model.prefs.subtitleLanguage
         val files = episode?.subtitles ?: item.subtitles
-        scope.launch {
+        loading = scope.launch {
             val imdb = Addons.imdbId(item.imdbId)
-            val addons = if (imdb == null) emptyList() else withTimeoutOrNull(ADDON_WAIT_MS) {
+            val asked = async(Dispatchers.IO) {
+                if (imdb == null) return@async emptyList()
                 val (kind, id) = if (episode != null && season != null) "series" to "$imdb:${season.number}:${episode.number}" else "movie" to imdb
-                withContext(Dispatchers.IO) {
-                    runCatching { Addons.subtitles(model.discover.addons, kind, id) }.getOrDefault(emptyList())
-                }
-            }.orEmpty().sortedBy { if (it.language == lang) 0 else 1 }.take(ADDON_SUBS)
+                runCatching { Addons.subtitles(model.discover.addons, kind, id) }.getOrDefault(emptyList())
+                    .sortedBy { if (it.language == lang) 0 else 1 }.take(ADDON_SUBS)
+            }
+            // worth waiting for only when the language they use could be among them; else they join later
+            val wanted = lang != null && files.none { !it.forced && it.language == lang }
+            val addons = (if (wanted) withTimeoutOrNull(ADDON_WAIT_MS) { asked.await() } else null)
             // which of the phone's addresses the TV can reach it at
             val tv = tvAddress(s)
             val mine = withContext(Dispatchers.IO) { localAddresses(app) }
@@ -366,68 +395,87 @@ class Caster(private val app: Application, private val model: AppModel) {
             proxy.clear()
             CastService.show(app)
             val base = "http://$ip:${proxy.port}"
-            val subs = files + addons
-            val media = subtitleTracks(subs, c, base)
+            val subs = files + addons.orEmpty()
+            fun loaded(list: List<Subtitle>) = list.map { it to lazy { SubTrack.load(c, it) } }
             val meta = MediaMetadata(if (episode != null) MediaMetadata.MEDIA_TYPE_TV_SHOW else MediaMetadata.MEDIA_TYPE_MOVIE).apply {
                 putString(MediaMetadata.KEY_TITLE, item.title)
                 sub?.let { putString(MediaMetadata.KEY_SUBTITLE, it) }
                 art?.let { addImage(WebImage(Uri.parse(base + proxy.add(it, c.authFor(it))))) }
             }
-            val info = MediaInfo.Builder(base + proxy.add(url, c.authFor(url), castType(url)))
-                .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
-                .setContentType(castType(url))
-                .setMetadata(meta)
-                .setMediaTracks(media)
-                .build()
-            tracks = media.map { CastTrack(it.id, it.name.orEmpty()) }
             // the language picked last comes on by itself
             val on = subs.indexOfFirst { !it.forced && lang != null && it.language == lang }
             val active = if (on >= 0) longArrayOf(on + 1L) else longArrayOf()
             val known = ((episode?.duration ?: item.duration ?: 0.0) * 1000).toLong()
             val toH264 = needsH264(file?.videoCodec, s.castDevice?.modelName) || s.castDevice?.deviceId in onlyH264 && file?.videoCodec?.let(::isH264) == false
-            started = Start(url, c.authFor(url), toH264, file?.videoCodec, meta, media, active, base, known)
-            val req = MediaLoadRequestData.Builder()
-                .setMediaInfo(info)
-                .setAutoplay(true)
-                .setCurrentTime(startMs)
-                .apply { if (on >= 0) setActiveTrackIds(active) }
-                .build()
-            val rc = s.remoteMediaClient ?: return@launch
-            if (toH264 || !castsDirectly(url) || (fileChannels ?: 0) > 2 && s.castDevice?.deviceId in stereoOnly) return@launch loadStereo(startMs)
-            rc.load(req).setResultCallback { r ->
-                if (!r.status.isSuccess && !failed) error = "The TV couldn't start this title"
+            started = Start(url, c.authFor(url), toH264, file?.videoCodec, meta, loaded(subs), active, base, known)
+            showTracks()
+            if (toH264 || !castsDirectly(url) || (fileChannels ?: 0) > 2 && s.castDevice?.deviceId in stereoOnly) loadStereo(startMs) else loadDirect(startMs)
+            if (addons == null) {
+                val late = asked.await()
+                started?.let { it.subs += loaded(late) }
+                showTracks()
             }
         }
+    }
+
+    private fun showTracks() {
+        tracks = started?.subs.orEmpty().mapIndexed { i, (sub, _) -> CastTrack(i + 1L, subLabel(sub)) }
+    }
+
+    private fun send(st: Start, info: MediaInfo.Builder, ms: Long) {
+        val rc = client ?: return
+        st.told = st.subs.size
+        // until this one is up, the TV reports where the one before was
+        lastSave = System.currentTimeMillis()
+        val req = MediaLoadRequestData.Builder().setMediaInfo(info.setStreamType(MediaInfo.STREAM_TYPE_BUFFERED).setMetadata(st.meta).build())
+            .setAutoplay(true).setCurrentTime(ms)
+            .apply { if (st.active.isNotEmpty()) setActiveTrackIds(st.active) }
+            .build()
+        rc.load(req).setResultCallback { r ->
+            // an answer about a title that was replaced meanwhile says nothing about this one
+            if (!r.status.isSuccess && !failed && started === st) error = "The TV couldn't start this title"
+        }
+    }
+
+    /** Play the file as it is, from `ms` in. */
+    private fun loadDirect(ms: Long) {
+        val st = started ?: return
+        failed = false
+        errorCode = null
+        send(
+            st,
+            MediaInfo.Builder(st.base + proxy.add(st.url, st.auth, castType(st.url))).setContentType(castType(st.url))
+                .setMediaTracks(subtitleTracks(st.subs, st.base) { 0 }),
+            ms,
+        )
     }
 
     /** Play the title with the phone turning its sound to stereo, from `ms` in. */
     private fun loadStereo(ms: Long) {
         val st = started ?: return
-        val rc = client ?: return
         val file = st.file ?: ServerFile(streamHttp, st.url, st.auth).also { st.file = it }
         stereo = true
         failed = false
         errorCode = null
         proxy.restartDelivery()
         val fromUs = ms * 1000
+        val start = CompletableFuture<Long>()
         val path = proxy.addLive("video/mp4") { out ->
-            writeStereo(file, fromUs, out, st.toH264) { base -> offsetMs = base / 1000 }
+            writeStereo(file, fromUs, out, st.toH264) { base ->
+                offsetMs = base / 1000
+                start.complete(base / 1000)
+            }
         }
         // what it sees as the start: seeking is a new stream, not a jump in this one
         offsetMs = ms
         positionMs = ms
-        val info = MediaInfo.Builder(st.base + path)
-            .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
-            .setContentType("video/mp4")
-            .setMetadata(st.meta)
-            .setMediaTracks(st.tracks)
-            .build()
-        val req = MediaLoadRequestData.Builder().setMediaInfo(info).setAutoplay(true)
-            .apply { if (st.active.isNotEmpty()) setActiveTrackIds(st.active) }
-            .build()
-        rc.load(req).setResultCallback { r ->
-            if (!r.status.isSuccess && !failed) error = "The TV couldn't start this title"
-        }
+        send(
+            st,
+            // its clock starts at zero, so the subtitles' has to as well
+            MediaInfo.Builder(st.base + path).setContentType("video/mp4")
+                .setMediaTracks(subtitleTracks(st.subs, st.base) { runCatching { start.get(START_WAIT_S, TimeUnit.SECONDS) }.getOrDefault(ms) }),
+            0,
+        )
     }
 
     fun togglePause() {
@@ -452,6 +500,10 @@ class Caster(private val app: Application, private val model: AppModel) {
     /** The subtitles to show; null: none. */
     fun pickTrack(id: Long?) {
         activeTrack = id
+        val st = started
+        st?.active = if (id == null) longArrayOf() else longArrayOf(id)
+        // it came after the title started: the TV only takes new tracks with a fresh start
+        if (st != null && id != null && id > st.told) return if (stereo) loadStereo(positionMs) else loadDirect(positionMs)
         client?.setActiveMediaTracks(if (id == null) longArrayOf() else longArrayOf(id))
     }
 

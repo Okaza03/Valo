@@ -94,6 +94,8 @@ pub struct Config {
     pub fullscreen_on_play: bool,
     /// Decode video on the graphics card when it can (see hwdec.rs).
     pub hardware_decoding: bool,
+    /// Potato mode: nothing moves or fades, for computers that struggle.
+    pub potato: bool,
     /// Arrow-key skip, seconds (Shift = ×6).
     pub skip_seconds: u32,
     /// Re-fetch the library this often; 0 = never.
@@ -134,6 +136,7 @@ impl Default for Config {
             resume: true,
             fullscreen_on_play: false,
             hardware_decoding: true,
+            potato: false,
             skip_seconds: 5,
             refresh_minutes: 0,
             genre_rows: true,

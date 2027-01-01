@@ -646,13 +646,21 @@ impl State {
     }
 
     /// Loading something the pages wait on.
+    /// This person's filmography is on its way. It's only taken in while
+    /// their page shows, so elsewhere it's nothing to wait for.
+    pub(crate) fn films_loading(&self, name: &str) -> bool {
+        matches!(
+            self.films.get(&name.to_lowercase()),
+            Some(Films::Loading(_))
+        )
+    }
+
     pub(crate) fn working(&self) -> bool {
         self.busy()
             || self.searching.is_some()
             || self.photos_task.is_some()
             || self.requests_task.is_some()
             || self.sending.is_some()
-            || self.films.values().any(|f| matches!(f, Films::Loading(_)))
             || self.typed.1.is_some_and(|t| t.elapsed() < TYPING * 2)
     }
 

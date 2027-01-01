@@ -18,14 +18,20 @@ pub const BAR_H: f32 = 46.0;
 pub fn title_bar<'a>(
     name: &str,
     maximized: bool,
+    width: f32,
     left: Element<'a, Message>,
     right: Element<'a, Message>,
 ) -> Element<'a, Message> {
+    let mut start = row![].align_y(Vertical::Center);
+    if width >= super::library::NARROW_BAR {
+        start = start
+            .push(widgets::logo(name, 19.0))
+            .push(space().width(14))
+            .push(vsep())
+            .push(space().width(10));
+    }
     let bar = row![
-        widgets::logo(name, 19.0),
-        space().width(14),
-        vsep(),
-        space().width(10),
+        start,
         left,
         space::horizontal(),
         right,
@@ -181,6 +187,8 @@ pub fn frame<'a>(content: Element<'a, Message>, size: Size, framed: bool) -> Ele
 pub fn status_bar<'a>(
     left: String,
     right: String,
+    // the window's; a small one shows only the left
+    width: f32,
     refresh: Option<Message>,
     // at the far right: the update button
     end: Element<'a, Message>,
@@ -203,6 +211,7 @@ pub fn status_bar<'a>(
         ),
         None => mono(&left, 10.5).color(style::MUTED()).into(),
     };
+    let right = if width < 900.0 { String::new() } else { right };
     container(
         row![
             container(l).clip(true),

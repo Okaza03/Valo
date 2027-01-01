@@ -10,14 +10,39 @@ import { prefs } from "./store.js";
 const SETTLE_MS = 250;
 /** Loading at the same time. The unpacking, which takes the memory, is one by one. */
 const AT_ONCE = 3;
-/** Small pictures kept, by address and width. */
-const KEPT = 500;
+/** The small pictures kept may take this much memory together, in bytes: some 600 posters. */
+const KEPT = 12 * 1024 * 1024;
 
+/** Small pictures by address and width, the longest unused first. */
 const small = new Map();
+let keptBytes = 0;
 let waiting = [];
 let active = [];
 let unpacking = Promise.resolve();
 let movedAt = 0, timer = null;
+
+/** The small picture for `key`, if it's kept. */
+function kept(key) {
+  const url = small.get(key);
+  if (url) {
+    small.delete(key);
+    small.set(key, url);
+  }
+  return url;
+}
+
+function keep(key, url) {
+  // one character of a data: address is a byte
+  keptBytes += url.length - (small.get(key) || "").length;
+  small.delete(key);
+  small.set(key, url);
+  const max = prefs.potato ? KEPT / 2 : KEPT;
+  for (const k of small.keys()) {
+    if (keptBytes <= max || k === key) break;
+    keptBytes -= small.get(k).length;
+    small.delete(k);
+  }
+}
 
 /** An <img> showing `src` at `width` rem; `type` is "image/png" for one that's see-through. */
 export function picture(img, src, width, type) {
@@ -26,13 +51,23 @@ export function picture(img, src, width, type) {
   // TMDB has its artwork in smaller sizes too
   if (w <= 1280) src = src.replace("//image.tmdb.org/t/p/original/", "//image.tmdb.org/t/p/" + (w <= 342 ? "w342" : w <= 780 ? "w780" : "w1280") + "/");
   const job = { img, src, w, type: type || "image/jpeg", key: w + " " + src, xhr: null };
-  const have = small.get(job.key);
+  const have = kept(job.key);
   if (have) img.src = have;
   else {
+    img.valoArt = job;
     waiting.push(job);
     soon();
   }
   return img;
+}
+
+/** `root` is back on the page: what it still waited for when it went is loaded after all. */
+export function resume(root) {
+  root.querySelectorAll("img").forEach(img => {
+    const job = img.valoArt;
+    if (job && !img.src && !job.failed && waiting.indexOf(job) < 0 && active.indexOf(job) < 0) waiting.push(job);
+  });
+  if (waiting.length) soon();
 }
 
 /** The remote moved: loading waits for it to rest. */
@@ -66,7 +101,7 @@ function pump() {
 }
 
 function load(job) {
-  const have = small.get(job.key);
+  const have = kept(job.key);
   if (have) {
     job.img.src = have;
     return;
@@ -75,9 +110,10 @@ function load(job) {
     active = active.filter(j => j !== job);
     if (waiting.length) soon();
   };
-  // a host that doesn't let us read its pictures: it loads as it is
-  const asIs = () => {
-    if (document.body.contains(job.img)) job.img.src = job.src;
+  // never as it is instead: a few full-size pictures close the app
+  const fail = () => {
+    job.failed = true;
+    job.img.dispatchEvent(new Event("error"));
     done();
   };
   active.push(job);
@@ -87,10 +123,10 @@ function load(job) {
   x.timeout = 30000;
   x.onload = () => {
     // a file:// page (the installed app) gets 0 from some hosts that answered
-    if (!x.response || !x.response.size || x.status >= 400) return asIs();
-    unpacking = unpacking.then(() => shrink(job, x.response)).then(done, asIs);
+    if (!x.response || !x.response.size || x.status >= 400) return fail();
+    unpacking = unpacking.then(() => shrink(job, x.response)).then(done, fail);
   };
-  x.onerror = x.ontimeout = asIs;
+  x.onerror = x.ontimeout = fail;
   x.send();
 }
 
@@ -110,7 +146,6 @@ async function shrink(job, blob) {
   const url = canvas.toDataURL(job.type, 0.85);
   // its memory goes now, not whenever the browser gets to it
   canvas.width = canvas.height = 0;
-  small.set(job.key, url);
-  if (small.size > KEPT) small.delete(small.keys().next().value);
+  keep(job.key, url);
   job.img.src = url;
 }

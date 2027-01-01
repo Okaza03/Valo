@@ -178,6 +178,7 @@ impl State {
         self.item = Some(i.clone());
         self.base = Form::from_item(i);
         self.set_form(self.base.clone());
+        self.fetching = None; // a lookup for the title before must not land here
         self.fetch_note = None;
         self.error = None;
         self.search.clear();
@@ -255,7 +256,7 @@ impl State {
     }
 
     /// `all`: every title we know, to open one by id.
-    pub fn update(&mut self, m: Msg, client: &Client, all: &[Item]) -> Option<JobFn> {
+    pub fn update(&mut self, m: Msg, client: &Client, all: &[&Item]) -> Option<JobFn> {
         match m {
             Msg::Kind(k) => self.kind = k,
             Msg::Search(s) => self.search = s,

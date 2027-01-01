@@ -113,7 +113,7 @@ impl Library {
             container(link(
                 "Back",
                 13.0,
-                style::TEXT().scale_alpha(0.85),
+                style::soft(0.85),
                 Some((Icon::ChevronLeft, false)),
                 Msg::Back,
             ))
@@ -159,7 +159,7 @@ impl Library {
             }
         }
         for b in bits {
-            facts = facts.push(text(b).size(15).color(style::TEXT().scale_alpha(0.85)));
+            facts = facts.push(text(b).size(15).color(style::soft(0.85)));
         }
         if let Some(r) = &item.rating {
             facts = facts.push(tag(r));
@@ -173,7 +173,7 @@ impl Library {
                 .push(gap(4.0))
                 .push(text(item.genres.join(" · ")).size(14).color(style::MUTED()));
         }
-        let (label, resume) = play_label(item, env.progress, &|i| self.key(i));
+        let (label, resume) = play_label(item, env.progress, &|i| self.key(i), env.cfg.resume);
         let (bh, min_w) = if split { (52.0, 220.0) } else { (46.0, 150.0) };
         let (ic, colors) = play_look(item, play_colors());
         let mut buttons = row![super::details::fill_button(
@@ -207,7 +207,7 @@ impl Library {
             words = words.push(gap(18.0)).push(clamp_text(
                 &item.overview,
                 16.0,
-                style::TEXT().scale_alpha(0.9),
+                style::soft(0.9),
                 if split { 5 } else { 3 },
                 tw,
             ));
@@ -337,8 +337,8 @@ impl Library {
                 .push(
                     mouse_area(line)
                         .on_press(Msg::Play(item.id.clone(), Some(ep.id.clone()), false))
-                        .on_enter(Msg::Hover(Some(hk)))
-                        .on_exit(Msg::Hover(None))
+                        .on_enter(Msg::Hover(hk.clone(), true))
+                        .on_exit(Msg::Hover(hk, false))
                         .interaction(iced::mouse::Interaction::Pointer),
                 )
                 .push(super::details::hline());
@@ -431,8 +431,8 @@ impl Library {
         }
         let player = mouse_area(stack(player).width(w).height(h))
             .on_press(Msg::Play(item.id.clone(), None, false))
-            .on_enter(Msg::Hover(Some("watch-player".into())))
-            .on_exit(Msg::Hover(None))
+            .on_enter(Msg::Hover("watch-player".into(), true))
+            .on_exit(Msg::Hover("watch-player".into(), false))
             .interaction(iced::mouse::Interaction::Pointer);
 
         // the "channel" line: the server, then the buttons
@@ -442,7 +442,7 @@ impl Library {
             Kind::Movie => "Movie".to_owned(),
             Kind::Series => format!("{n} episodes"),
         };
-        let (label, resume) = play_label(item, env.progress, &|i| self.key(i));
+        let (label, resume) = play_label(item, env.progress, &|i| self.key(i), env.cfg.resume);
         let (ic, colors) = play_look(item, (PRIMARY(), INK()));
         let mut buttons = row![super::details::fill_button(
             &label,
@@ -617,8 +617,8 @@ impl Library {
             });
         mouse_area(frame)
             .on_press(msg)
-            .on_enter(Msg::Hover(Some(key)))
-            .on_exit(Msg::Hover(None))
+            .on_enter(Msg::Hover(key.clone(), true))
+            .on_exit(Msg::Hover(key, false))
             .interaction(iced::mouse::Interaction::Pointer)
             .into()
     }

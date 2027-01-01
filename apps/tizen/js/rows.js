@@ -11,14 +11,22 @@ const AHEAD = 2;
 /**
  * A row of `cards`: [{k: its focus key, make: () => its element}], each `o.width`
  * rem wide with `o.gap` between, `o.height` tall. `o.grid`: a line of a grid,
- * where up and down stay in the same column.
+ * where up and down stay in the same column. `o.start`: the number of the card
+ * it starts at, which is also where coming down to it lands.
  */
 export function cardRow(props, cards, o) {
   const el = scroller("hscroll cards" + (o.grid ? " still" : ""), Object.assign({ "data-row": "1" }, props), null);
   const gap = o.gap || 16, step = o.width + gap;
   el.valoRow = { cards, els: new Map(), step, width: o.width, grid: !!o.grid };
   el.style.height = o.height + 10 + "rem";
-  el.firstElementChild.style.width = 96 + cards.length * step - gap + "rem";
+  const wide = 96 + cards.length * step - gap, track = el.firstElementChild;
+  track.style.width = wide + "rem";
+  if (o.start > 0) {
+    const x = Math.round(rem(Math.max(0, Math.min(wide - 960, o.start * step))));
+    track.valoScroll = { x, y: 0 };
+    track.style.transform = "translate3d(" + -x + "px,0,0)";
+    el.dataset.last = cards[o.start].k;
+  }
   return el;
 }
 
@@ -63,13 +71,21 @@ export function fill(row, shows) {
 /** Every row in `root`: filled on the screen and one row above and below it, empty elsewhere. */
 export function fillRows(root) {
   const H = window.innerHeight;
-  // all positions first, then the changes, so the page is laid out once
-  const plan = [];
-  root.querySelectorAll(".cards").forEach(row => {
-    const r = rect(row);
-    plan.push([row, r.bottom > -r.height && r.top < H + r.height]);
+  const rows = root.querySelectorAll(".cards");
+  // they come top to bottom: halving finds the first that shows, without
+  // measuring a whole library. All positions first, then the changes, so the
+  // page is laid out once
+  let first = 0, end = rows.length;
+  while (first < end) {
+    const mid = (first + end) >> 1, r = rect(rows[mid]);
+    if (r.bottom > -r.height) end = mid;
+    else first = mid + 1;
+  }
+  for (let r; end < rows.length && (r = rect(rows[end])).top < H + r.height;) end++;
+  rows.forEach((row, i) => {
+    const shows = i >= first && i < end;
+    if (shows || row.valoRow.els.size) fill(row, shows);
   });
-  plan.forEach(p => fill(p[0], p[1]));
 }
 
 /** The card with focus key `k` in any row of `root`, made if need be; null: none has it. */

@@ -35,6 +35,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.text.Cue
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -55,6 +56,9 @@ import io.github.okaza03.valo.Subtitle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+
+/** Artwork stays in memory during a video where apps may have this much. */
+private const val ROOMY = 256L shl 20
 
 /** Save the position this often while playing. */
 private const val SAVE_EVERY_MS = 5_000L
@@ -107,6 +111,16 @@ class PlayerState(
     val error: String?,
     val pick: (SubPick) -> Unit,
     val setDelay: (Long) -> Unit,
+    /** Skip the intro, or the next episode. */
+    val prompt: Prompt?,
+    /** Take the offer. */
+    val accept: () -> Unit,
+    /** Stay with this episode to its end. */
+    val decline: () -> Unit,
+    /** Jump this far, in seconds. */
+    val skip: (Int) -> Unit,
+    /** After an error: from where it stopped. */
+    val retry: () -> Unit,
 )
 
 /**
@@ -131,6 +145,9 @@ fun VideoPlayer(
     val context = LocalContext.current
     var error by remember(key) { mutableStateOf<String?>(null) }
     var hud by remember(key) { mutableStateOf(false) }
+    var prompt by remember(key) { mutableStateOf<Prompt?>(null) }
+    // "Cancel" on the next episode
+    var stay by remember(key) { mutableStateOf(false) }
     val next = episode?.let { model.episodeAfter(item, it.id) }
 
     // subtitles: the server's files, the addons' (once they answer), the video's own tracks
@@ -145,7 +162,7 @@ fun VideoPlayer(
 
     val player = remember(key) {
         // the menus' artwork makes room for the video; it comes back from disk
-        SingletonImageLoader.get(context).memoryCache?.clear()
+        if (memoryBytes(context) < ROOMY) SingletonImageLoader.get(context).memoryCache?.clear()
         val auth = model.client?.authFor(url)
         val http = OkHttpDataSource.Factory(Client.http)
             .setDefaultRequestProperties(if (auth != null) mapOf("Authorization" to auth) else emptyMap())
@@ -158,6 +175,8 @@ fun VideoPlayer(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
                 true,
             )
+            // headphones unplugged: pause, not on through the speaker
+            .setHandleAudioBecomingNoisy(true)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             .build()
@@ -208,7 +227,7 @@ fun VideoPlayer(
             override fun onPlaybackStateChanged(state: Int) {
                 if (state != Player.STATE_ENDED) return
                 save()
-                if (next != null) model.swap(Screen.Player(item.id, next.id)) else model.back()
+                if (next != null && !stay) model.swap(Screen.Player(item.id, next.id)) else model.back()
             }
 
             // the video's own subtitle tracks, and which of them ExoPlayer turned on
@@ -290,8 +309,12 @@ fun VideoPlayer(
             v.setCues(emptyList())
             return@LaunchedEffect
         }
+        var last: List<Cue>? = null
         while (true) {
-            v.setCues(t.at(player.currentPosition - delayMs))
+            // drawing text costs: only when the line changes
+            val now = t.at(player.currentPosition - delayMs)
+            if (now != last) v.setCues(now)
+            last = now
             delay(50)
         }
     }
@@ -314,6 +337,15 @@ fun VideoPlayer(
         while (true) {
             delay(SAVE_EVERY_MS)
             if (player.isPlaying) save()
+        }
+    }
+
+    LaunchedEffect(player) {
+        while (true) {
+            val dur = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L
+            prompt = promptAt(player.currentPosition / 1000.0, dur / 1000.0, episode?.markers, next != null)
+                .takeUnless { stay && it is Prompt.UpNext }
+            delay(250)
         }
     }
 
@@ -363,6 +395,24 @@ fun VideoPlayer(
                 episode, next, files, fromAddons, embedded, picked,
                 loading = picked is SubPick.File && track == null && subError == null, subError,
                 delayMs, hud, error, ::pick, { delayMs = it },
+                prompt,
+                accept = {
+                    when (val p = prompt) {
+                        is Prompt.Skip -> player.seekTo(p.toMs)
+                        is Prompt.UpNext -> shown.seekToNext()
+                        null -> {}
+                    }
+                },
+                decline = { stay = true },
+                skip = { s ->
+                    val to = (player.currentPosition + s * 1000L).coerceAtLeast(0)
+                    player.seekTo(if (player.duration == C.TIME_UNSET) to else to.coerceAtMost(player.duration))
+                },
+                retry = {
+                    error = null
+                    player.prepare()
+                    player.play()
+                },
             ),
         )
     }

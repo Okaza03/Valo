@@ -49,13 +49,17 @@ pub(crate) fn play_label(
     item: &Item,
     progress: &Progress,
     key: &dyn Fn(&str) -> String,
+    // the setting: off, everything plays from its start
+    resume: bool,
 ) -> (String, bool) {
     if item.unavailable {
         return (MOVING_LABEL.into(), false);
     }
     match item.kind {
         Kind::Movie => match progress.get(&key(&item.id)) {
-            Some(e) if e.in_progress() => (format!("Resume from {}", fmt_time(e.pos)), true),
+            Some(e) if e.in_progress() && resume => {
+                (format!("Resume from {}", fmt_time(e.pos)), true)
+            }
             Some(e) if e.watched() => ("Watch Again".into(), false),
             _ => ("Play".into(), false),
         },
@@ -65,9 +69,9 @@ pub(crate) fn play_label(
                 let s = &item.seasons[n.si];
                 let ep = &s.episodes[n.ei];
                 let verb = match (n.resume, n.started) {
-                    (Some(_), _) => "Resume",
+                    (Some(_), _) if resume => "Resume",
                     (None, true) => "Continue",
-                    (None, false) => "Play",
+                    _ => "Play",
                 };
                 (
                     match featurette(s.number, ep.number) {
@@ -203,19 +207,22 @@ pub(crate) fn seen_note(
 
 /// What to play for a click on `id` (and episode `ep`): a movie, or a
 /// series from that episode on. `restart`: from the beginning.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn play_items(
     client: &Client,
     lib: &Library,
     id: &str,
     ep: Option<&str>,
     restart: bool,
+    // the setting: off, the episode you're at plays from its start
+    from_saved: bool,
     progress: &Progress,
     key: &dyn Fn(&str) -> String,
 ) -> Option<Vec<PlayItem>> {
     let item = lib.find(id)?;
     let auth = client.auth_header();
     let resume = |key: &str| {
-        if restart {
+        if restart || !from_saved {
             return 0.0;
         }
         progress
@@ -517,6 +524,13 @@ mod tests {
             seen_note(&s, 0, &p, &key),
             Some("You've watched this season")
         );
+    }
+
+    #[test]
+    fn with_resume_off_the_button_says_play() {
+        let (s, p) = show(&[("b", 40.0, 1)]);
+        assert!(play_label(&s, &p, &key, true).0.starts_with("Resume "));
+        assert!(play_label(&s, &p, &key, false).0.starts_with("Play "));
     }
 
     #[test]

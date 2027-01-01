@@ -2,6 +2,11 @@
 // menus, sized for a TV across the room and driven by the remote's D-pad.
 package io.github.okaza03.valo.ui
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.MutableState
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -119,16 +124,43 @@ fun MonoText(text: String, size: TextUnit, color: Color = TEXT, modifier: Modifi
     )
 }
 
-/** Focus this once it's on screen; lazy lists add their items a frame or two late. */
-suspend fun FocusRequester.focusSoon() {
+/** Focus this once it's on screen; lazy lists add their items a frame or two late. Returns whether it came. */
+suspend fun FocusRequester.focusSoon(): Boolean {
     repeat(20) {
         try {
             requestFocus()
-            return
+            return true
         } catch (_: IllegalStateException) {
             kotlinx.coroutines.delay(25)
         }
     }
+    return false
+}
+
+/** Which of a page's cards has focus, so that Back lands on it again. */
+class Place(private val at: MutableState<String?>) {
+    private val start = at.value
+    private val back = FocusRequester()
+
+    /** For the card called `id`. */
+    fun mark(id: String): Modifier = (if (id == start) Modifier.focusRequester(back) else Modifier)
+        .onFocusChanged { if (it.hasFocus) at.value = id }
+
+    /** On the page's first button again: where it starts anyway. */
+    fun clear() {
+        at.value = null
+    }
+
+    /** Focus the card that had it, or `first` on a new page. */
+    suspend fun land(first: FocusRequester) {
+        if (start == null || !back.focusSoon()) first.focusSoon()
+    }
+}
+
+@Composable
+fun rememberPlace(): Place {
+    val at = rememberSaveable { mutableStateOf<String?>(null) }
+    return remember { Place(at) }
 }
 
 /** Big artwork behind a screen, fading into the background on the left and bottom. */
@@ -183,7 +215,7 @@ fun ArtCard(
         ) {
             Box(Modifier.fillMaxSize()) {
                 if (art != null) {
-                    Art(art, Modifier.fillMaxSize())
+                    Art(art, Modifier.fillMaxSize()) { Placeholder(title) }
                 } else {
                     Placeholder(title)
                 }
@@ -208,7 +240,7 @@ fun ArtCard(
             modifier = Modifier.padding(start = 2.dp),
         )
         if (sub != null) {
-            Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, color = MUTED, modifier = Modifier.padding(start = 2.dp))
+            Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MUTED, modifier = Modifier.padding(start = 2.dp))
         }
     }
 }
@@ -219,10 +251,10 @@ private fun BoxScope.WatchedSash() {
     // the band's middle sits 17dp in from both edges
     Box(Modifier.align(Alignment.TopEnd).size(34.dp)) {
         Box(
-            Modifier.align(Alignment.Center).requiredWidth(90.dp).height(14.dp).rotate(45f).background(ACCENT),
+            Modifier.align(Alignment.Center).requiredWidth(90.dp).height(16.dp).rotate(45f).background(ACCENT),
             contentAlignment = Alignment.Center,
         ) {
-            Text("WATCHED", color = Color.White, fontSize = 7.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp, maxLines = 1)
+            Text("WATCHED", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp, maxLines = 1)
         }
     }
 }
@@ -243,10 +275,13 @@ fun grown(scale: Float) = if (potato) 1f else scale
 
 /*
  * How focus shows on every button: it turns white with dark text, grows a
- * little and glows, so it stands out from a selected (white) one. No outlines.
+ * little and glows, so it stands out from a selected (white) one. No outlines,
+ * except in potato mode, where nothing grows or glows.
  */
 @Composable
 fun focusScale() = ButtonDefaults.scale(focusedScale = grown(1.08f))
+
+fun focusRing(corner: Dp) = if (potato) Border(BorderStroke(3.dp, ACCENT), shape = RoundedCornerShape(corner)) else Border.None
 
 @Composable
 fun focusGlow() = if (potato) ButtonDefaults.glow() else ButtonDefaults.glow(focusedGlow = Glow(Color.White.copy(alpha = 0.55f), 10.dp))
@@ -283,11 +318,11 @@ fun TvButton(
         ),
         border = ButtonDefaults.border(
             border = if (white) Border.None else Border(BorderStroke(1.dp, LINE_HI), shape = RoundedCornerShape(2.dp)),
-            focusedBorder = Border.None,
+            focusedBorder = focusRing(2.dp),
         ),
     ) {
         Text(
-            text.uppercase(), fontSize = 13.sp, fontFamily = Mono, fontWeight = FontWeight.Medium,
+            text.uppercase(), fontSize = 14.sp, fontFamily = Mono, fontWeight = FontWeight.Medium,
             letterSpacing = 1.8.sp, maxLines = 1,
         )
     }
@@ -335,6 +370,7 @@ fun Tab(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier
             focusedContainerColor = Color.White,
             focusedContentColor = INK,
         ),
+        border = ButtonDefaults.border(focusedBorder = focusRing(1.dp)),
     ) {
         TabLabel(text, count)
     }
@@ -343,11 +379,11 @@ fun Tab(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier
 @Composable
 private fun TabLabel(text: String, count: Int?) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(text.uppercase(), fontSize = 12.sp, fontFamily = Mono, fontWeight = FontWeight.Medium, letterSpacing = 1.6.sp, maxLines = 1)
+        Text(text.uppercase(), fontSize = 13.sp, fontFamily = Mono, fontWeight = FontWeight.Medium, letterSpacing = 1.6.sp, maxLines = 1)
         if (count != null) {
             Spacer(Modifier.width(9.dp))
             Text(
-                count.toString(), fontSize = 12.sp, fontFamily = Mono, letterSpacing = 1.6.sp,
+                count.toString(), fontSize = 13.sp, fontFamily = Mono, letterSpacing = 1.6.sp,
                 color = LocalContentColor.current.copy(alpha = 0.55f),
             )
         }
@@ -377,6 +413,7 @@ fun <T> Segmented(value: T, items: List<Triple<T, String, Int?>>, onPick: (T) ->
                     focusedContainerColor = Color.White,
                     focusedContentColor = INK,
                 ),
+                border = ButtonDefaults.border(focusedBorder = focusRing(0.dp)),
             ) {
                 TabLabel(label, count)
             }
@@ -385,11 +422,11 @@ fun <T> Segmented(value: T, items: List<Triple<T, String, Int?>>, onPick: (T) ->
 }
 
 /** A row in a [Menu]. */
-class MenuItem(val text: String, val onClick: () -> Unit)
+class MenuItem(val text: String, /** The current choice: the menu opens on it. */ val on: Boolean = false, val onClick: () -> Unit)
 
 /**
- * A dropdown below its button, like the desktop app's popups. The first item
- * takes focus; Back closes it.
+ * A dropdown below its button, like the desktop app's popups. The current
+ * choice takes focus, or the first item; Back closes it.
  */
 @Composable
 fun Menu(
@@ -410,24 +447,27 @@ fun Menu(
         LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
         Column(
             Modifier
+                .softly(ms = 140)
                 .widthIn(min = 250.dp)
+                .heightIn(max = 400.dp)
                 .width(IntrinsicSize.Max)
                 .clip(RoundedCornerShape(4.dp))
                 .background(SURFACE)
                 .border(1.dp, LINE, RoundedCornerShape(4.dp))
+                .verticalScroll(rememberScrollState())
                 .padding(6.dp),
         ) {
             if (header != null) {
                 header()
                 Divider()
             }
-            var firstSet = false
+            val start = items.find { it?.on == true } ?: items.firstOrNull { it != null }
             for (item in items) {
                 if (item == null) {
                     Divider()
                     continue
                 }
-                val req = if (!firstSet) first.also { firstSet = true } else null
+                val req = first.takeIf { item === start }
                 var focused by remember { mutableStateOf(false) }
                 Button(
                     onClick = { onDismiss(); item.onClick() },
@@ -509,7 +549,7 @@ fun TvTextField(
     onDone: () -> Unit = {},
 ) {
     Column(modifier) {
-        MonoText(label, 12.sp, MUTED)
+        MonoText(label, 13.sp, MUTED)
         Spacer(Modifier.height(6.dp))
         Field(value, onChange, Modifier.fillMaxWidth(), password = password, keyboard = keyboard, imeAction = imeAction, onDone = onDone)
     }
@@ -576,10 +616,10 @@ fun Field(
 @Composable
 fun RowTitle(text: String, count: Int? = null, modifier: Modifier = Modifier) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier.padding(start = EDGE, bottom = 10.dp)) {
-        MonoText(text, 13.sp)
+        MonoText(text, 14.sp)
         if (count != null) {
             Spacer(Modifier.width(10.dp))
-            MonoText(count.toString(), 13.sp, MUTED)
+            MonoText(count.toString(), 14.sp, MUTED)
         }
     }
 }
@@ -615,11 +655,18 @@ fun InfoRows(rows: List<Pair<String, String>>, labelWidth: Dp = 130.dp, valueCol
     }
 }
 
+@Composable
+private fun Initial(name: String) {
+    Box(Modifier.fillMaxSize().background(colorFor(name)), contentAlignment = Alignment.Center) {
+        Text(name.firstOrNull()?.uppercase() ?: "?", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Black)
+    }
+}
+
 /** A person in a cast row: round photo (or initial), name, and their part. */
 @Composable
-fun PersonCard(name: String, photo: String?, role: String?, onClick: () -> Unit) {
+fun PersonCard(name: String, photo: String?, role: String?, modifier: Modifier = Modifier, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    Column(Modifier.width(120.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier.width(120.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Card(
             onClick = onClick,
             shape = CardDefaults.shape(CircleShape),
@@ -629,11 +676,9 @@ fun PersonCard(name: String, photo: String?, role: String?, onClick: () -> Unit)
             modifier = Modifier.size(96.dp).onFocusChanged { focused = it.isFocused },
         ) {
             if (photo != null) {
-                Art(photo, Modifier.fillMaxSize())
+                Art(photo, Modifier.fillMaxSize()) { Initial(name) }
             } else {
-                Box(Modifier.fillMaxSize().background(colorFor(name)), contentAlignment = Alignment.Center) {
-                    Text(name.firstOrNull()?.uppercase() ?: "?", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Black)
-                }
+                Initial(name)
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -642,7 +687,7 @@ fun PersonCard(name: String, photo: String?, role: String?, onClick: () -> Unit)
             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
         )
         if (role != null) {
-            Text(role, fontSize = 12.sp, color = MUTED, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            Text(role, fontSize = 13.sp, color = MUTED, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
         }
     }
 }

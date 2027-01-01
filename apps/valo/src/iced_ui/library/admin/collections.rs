@@ -115,7 +115,7 @@ fn save_body(name: &str, members: &[String]) -> serde_json::Value {
 /// A collection's members in release order, oldest first: by release date
 /// where there is one, else by year; titles with neither keep their place
 /// at the end.
-fn chronological(members: &[String], items: &[CollectionItem], all: &[Item]) -> Vec<String> {
+fn chronological(members: &[String], items: &[CollectionItem], all: &[&Item]) -> Vec<String> {
     let mut out = members.to_vec();
     out.sort_by_cached_key(|m| {
         let item = all.iter().find(|i| i.id == *m);
@@ -167,6 +167,13 @@ impl State {
 
     fn dirty(&self) -> bool {
         (self.name.clone(), self.members.clone()) != self.saved
+    }
+
+    /// The server took `draft` for collection `id` (empty: a new one).
+    pub fn saved(&mut self, id: &str, draft: (String, Vec<String>)) {
+        if self.selected.as_deref() == Some(id) {
+            self.saved = draft;
+        }
     }
 
     fn open(&mut self, c: Option<&Collection>) {
@@ -238,7 +245,7 @@ impl State {
     }
 
     /// `all`: every title we know, for sorting by release date.
-    pub fn update(&mut self, m: Msg, all: &[Item]) -> Option<JobFn> {
+    pub fn update(&mut self, m: Msg, all: &[&Item]) -> Option<JobFn> {
         match m {
             Msg::Open(Some(id)) => {
                 if let Some(c) = self.by_id(&id) {
@@ -327,14 +334,15 @@ impl State {
                 let id = self.selected.clone()?;
                 let name = self.name.trim().to_owned();
                 let body = save_body(&name, &self.members);
-                let id = (!id.is_empty()).then_some(id);
-                self.saved = (self.name.clone(), self.members.clone());
+                let draft = (self.name.clone(), self.members.clone());
                 return Some(Box::new(move |c: &Client| {
-                    c.admin_save_collection(id.as_deref(), &body)?;
-                    let verb = if id.is_some() { "Saved" } else { "Created" };
+                    let known = (!id.is_empty()).then_some(id.as_str());
+                    c.admin_save_collection(known, &body)?;
+                    let verb = if known.is_some() { "Saved" } else { "Created" };
                     Ok(Done {
                         msg: format!("{verb} {name}."),
                         library: true,
+                        collection: Some((id, draft)),
                         ..Default::default()
                     })
                 }));
@@ -995,7 +1003,7 @@ mod tests {
             })
             .collect();
         assert_eq!(
-            chronological(&s.members, &[], &all),
+            chronological(&s.members, &[], &all.iter().collect::<Vec<_>>()),
             ["movie:a", "movie:c", "movie:b"]
         );
     }

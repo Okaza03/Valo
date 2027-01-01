@@ -80,7 +80,7 @@ fun PersonScreen(model: AppModel, lib: Library, name: String) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(96.dp).clip(CircleShape)) {
                             val photo = p.photo ?: model.discover.personPhoto(name)
-                            if (photo != null) Art(photo, Modifier.fillMaxSize()) else Avatar(name, 96.dp)
+                            if (photo != null) Art(photo, Modifier.fillMaxSize()) { Avatar(name, 96.dp) } else Avatar(name, 96.dp)
                         }
                         Spacer(Modifier.width(16.dp))
                         Column {
@@ -296,7 +296,7 @@ fun ProfileScreen(model: AppModel, lib: Library) {
                         UpdateState.Checking -> Btn("Checking…", {}, wide, enabled = false)
                         UpdateState.Idle -> Btn("Check for updates", { model.checkUpdates(quiet = false) }, wide)
                     }
-                    Btn(if (model.busy) "Refreshing…" else "Refresh library", model::loadLibrary, wide, enabled = !model.busy)
+                    Btn(if (model.busy) "Refreshing…" else "Refresh library", { model.loadLibrary() }, wide, enabled = !model.busy)
                     Btn("Change server", model::changeServer, wide)
                     if (signedIn && model.profile != null) Btn("Switch profile", model::switchProfile, wide)
                     if (signedIn) Btn("Sign out", model::signOut, wide)

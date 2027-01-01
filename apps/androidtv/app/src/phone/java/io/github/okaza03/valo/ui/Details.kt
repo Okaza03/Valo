@@ -55,7 +55,7 @@ import io.github.okaza03.valo.Screen
 /** The page's artwork and title. */
 @Composable
 private fun Header(item: Item) {
-    Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f)) {
+    Box(Modifier.fillMaxWidth().height(bigArtHeight())) {
         Art(item.backdrop ?: item.poster, Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.4f to Color.Transparent, 1f to BG)))
     }

@@ -30,4 +30,19 @@ assert.equal(ids({ sort: "year", desc: true }), "acb");
 assert.equal(ids({ sort: "maker" }), "cba");
 assert.equal(ids({ filter: "unwatched" }), "bc");
 assert.equal(personIn({ all }, "ann").movies.length, 3);
+// leaving while the TV is still on its way to the resume point keeps that point
+globalThis.document = { body: { classList: { add() {}, remove() {} } } };
+let prepared;
+globalThis.webapis = { avplay: new Proxy({}, { get: (_, k) => k === "prepareAsync" ? f => { prepared = f; } : () => k === "getDuration" ? 100000 : 0 }) };
+const { makePlayer } = await import("../js/video.js");
+const quiet = new Proxy({}, { get: () => () => {} });
+const film1 = await makePlayer(null, quiet);
+film1.load("http://tv/film.mkv", 42);
+prepared();
+assert.deepStrictEqual([film1.position(), film1.duration()], [42, 100]);
+// holding an arrow skips further and further; the next episode's card comes at the credits, or near the end
+const { stride, endingAt } = await import("../js/screens/player.js");
+assert.deepStrictEqual([0, 7, 8, 20].map(stride), [10, 10, 30, 60]);
+assert(endingAt(1310, 1400, [1300, 1380]) && !endingAt(1390, 1400, [1300, 1380]));
+assert(endingAt(1371, 1400, null) && !endingAt(1300, 1400, null) && !endingAt(5, 20, null) && !endingAt(0, 0, null));
 console.log("ok");

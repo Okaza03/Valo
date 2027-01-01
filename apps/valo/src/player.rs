@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::ffi::{c_int, c_void, CString};
 use std::path::PathBuf;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -14,7 +14,7 @@ use anyhow::{anyhow, bail, Result};
 use ffmpeg::format::sample::{Sample, Type as SampleType};
 use ffmpeg::format::Pixel;
 use ffmpeg::media::Type;
-use ffmpeg::software::{resampling, scaling};
+use ffmpeg::software::resampling;
 use ffmpeg::{codec, frame, ChannelLayout, Dictionary, Packet, Rational};
 use ffmpeg_next as ffmpeg;
 
@@ -30,6 +30,8 @@ const MAX_HELD_PACKETS: usize = 48;
 /// and one per core was up to 16 of them.
 const MAX_THREADS: usize = 8;
 const MAX_VIDEO_WIDTH: u32 = 1920;
+/// The same on a screen with more pixels than that across.
+const MAX_VIDEO_WIDTH_4K: u32 = 3840;
 
 /// Where a video comes from.
 #[derive(Clone, Debug)]
@@ -73,6 +75,8 @@ enum Cmd {
 struct Shared {
     vq: Mutex<VecDeque<VFrame>>,
     eof: AtomicBool,
+    /// Reading stopped before the end: the connection was lost, or the file is damaged.
+    failed: AtomicBool,
     quit: AtomicBool,
     preview: AtomicBool,
     base: AtomicU64, // f64 bits: media time at audio-clock zero
@@ -80,6 +84,8 @@ struct Shared {
     device: Mutex<Option<&'static str>>,
     /// Where the last frame was decoded: 0 none yet, 1 CPU, 2 GPU.
     decoded_on: AtomicU8,
+    /// Frames are made at most this wide.
+    max_w: AtomicU32,
 }
 
 impl Shared {
@@ -87,11 +93,13 @@ impl Shared {
         Self {
             vq: Mutex::new(VecDeque::new()),
             eof: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
             quit: AtomicBool::new(false),
             preview: AtomicBool::new(false),
             base: AtomicU64::new(0f64.to_bits()),
             device: Mutex::new(None),
             decoded_on: AtomicU8::new(0),
+            max_w: AtomicU32::new(MAX_VIDEO_WIDTH),
         }
     }
     fn base(&self) -> f64 {
@@ -173,6 +181,7 @@ impl Player {
         self.sh.vq.lock().unwrap().clear();
         self.sh.preview.store(true, Relaxed);
         self.sh.eof.store(false, Relaxed);
+        self.sh.failed.store(false, Relaxed);
         let _ = self.tx.send(Cmd::Seek(t));
     }
 
@@ -211,10 +220,38 @@ impl Player {
     }
 
     pub fn finished(&self) -> bool {
-        self.sh.eof.load(Relaxed) && {
-            let q = self.sh.vq.lock().unwrap();
-            q.is_empty() || (self.meta.has_audio && self.audio.buffered_secs() < 0.02)
-        }
+        self.sh.eof.load(Relaxed) && self.played_out()
+    }
+
+    /// The picture is this many screen pixels wide: full 4K only where it shows.
+    pub fn fit(&self, px: u32) {
+        let w = if px > MAX_VIDEO_WIDTH {
+            MAX_VIDEO_WIDTH_4K
+        } else {
+            MAX_VIDEO_WIDTH
+        };
+        self.sh.max_w.store(w, Relaxed);
+    }
+
+    /// Playback stands still for want of data: the connection is slow, or a
+    /// seek hasn't landed yet.
+    pub fn starved(&self) -> bool {
+        let dry = if self.meta.has_audio {
+            self.audio.buffered_secs() < 0.02
+        } else {
+            self.sh.vq.lock().unwrap().is_empty()
+        };
+        dry && !self.paused && !self.sh.eof.load(Relaxed) && !self.sh.failed.load(Relaxed)
+    }
+
+    /// Reading broke off before the end, and what was read has played.
+    pub fn lost(&self) -> bool {
+        self.sh.failed.load(Relaxed) && self.played_out()
+    }
+
+    fn played_out(&self) -> bool {
+        let q = self.sh.vq.lock().unwrap();
+        q.is_empty() || (self.meta.has_audio && self.audio.buffered_secs() < 0.02)
     }
 }
 
@@ -245,8 +282,7 @@ struct Decoder {
     vidx: usize,
     vtb: Rational,
     vdec: ffmpeg::decoder::Video,
-    /// The RGBA scaler, and the source format and size it was made for.
-    scaler: Option<(scaling::Context, (Pixel, u32, u32))>,
+    scaler: Option<Scaler>,
     audio: Option<ADec>,
     /// Video read ahead of its turn, on the way to the audio behind it.
     held: VecDeque<Packet>,
@@ -275,7 +311,7 @@ fn decode_thread(
             }));
             if let Err(e) = d.run(&sh, &audio, &rx) {
                 eprintln!("decoder stopped: {e:#}");
-                sh.eof.store(true, Relaxed);
+                sh.failed.store(true, Relaxed);
             }
         }
     }
@@ -297,6 +333,127 @@ fn open_audio(ictx: &ffmpeg::format::context::Input) -> Result<Option<ADec>> {
     }))
 }
 
+/// What a scaler is made for: the source's format, size and colours, and how
+/// wide the picture may be.
+#[derive(Clone, Copy, PartialEq)]
+struct ScaleKey {
+    format: Pixel,
+    w: u32,
+    h: u32,
+    space: c_int,
+    full_range: bool,
+    max_w: u32,
+}
+
+impl ScaleKey {
+    fn of(f: &frame::Video, max_w: u32) -> Self {
+        use ffmpeg::color::{Range, Space};
+        // files often don't say; then it goes by size, as everywhere else
+        let space = match f.color_space() {
+            Space::BT709 => ffmpeg::sys::SWS_CS_ITU709,
+            Space::BT2020NCL | Space::BT2020CL => ffmpeg::sys::SWS_CS_BT2020,
+            Space::SMPTE240M => ffmpeg::sys::SWS_CS_SMPTE240M,
+            Space::FCC => ffmpeg::sys::SWS_CS_FCC,
+            Space::BT470BG | Space::SMPTE170M => ffmpeg::sys::SWS_CS_ITU601,
+            _ if f.width() >= 1280 || f.height() > 576 => ffmpeg::sys::SWS_CS_ITU709,
+            _ => ffmpeg::sys::SWS_CS_ITU601,
+        };
+        let full_range = f.color_range() == Range::JPEG
+            || matches!(
+                f.format(),
+                Pixel::YUVJ420P | Pixel::YUVJ422P | Pixel::YUVJ444P | Pixel::YUVJ440P
+            );
+        Self {
+            format: f.format(),
+            w: f.width(),
+            h: f.height(),
+            space: space as c_int,
+            full_range,
+            max_w,
+        }
+    }
+}
+
+/// Turns decoded frames into RGBA, on a few threads: 4K is a lot for one.
+struct Scaler {
+    ctx: *mut ffmpeg::sys::SwsContext,
+    key: ScaleKey,
+    out: (u32, u32),
+}
+
+// SAFETY: only ever used by whichever thread owns it
+unsafe impl Send for Scaler {}
+
+impl Scaler {
+    fn new(key: ScaleKey) -> Result<Self> {
+        use ffmpeg::sys;
+        let out = fit(key.w, key.h, key.max_w);
+        let format = |p: Pixel| sys::AVPixelFormat::from(p) as i64;
+        // SAFETY: a fresh context, its options set by name before it's
+        // initialised; freed on drop, also when that fails.
+        unsafe {
+            let s = Self {
+                ctx: sys::sws_alloc_context(),
+                key,
+                out,
+            };
+            if s.ctx.is_null() {
+                bail!("no memory for the video scaler");
+            }
+            for (name, v) in [
+                (c"srcw", i64::from(key.w)),
+                (c"srch", i64::from(key.h)),
+                (c"src_format", format(key.format)),
+                (c"dstw", i64::from(out.0)),
+                (c"dsth", i64::from(out.1)),
+                (c"dst_format", format(Pixel::RGBA)),
+                (c"sws_flags", sys::SwsFlags::SWS_BILINEAR as i64),
+                (c"threads", 4),
+            ] {
+                check(sys::av_opt_set_int(s.ctx.cast(), name.as_ptr(), v, 0))?;
+            }
+            check(sys::sws_init_context(
+                s.ctx,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            ))?;
+            // left alone it takes everything for SD, and HD comes out a
+            // little off; not for RGB sources, which it then refuses
+            let coefs = sys::sws_getCoefficients(key.space);
+            let (full, one) = (c_int::from(key.full_range), 1 << 16);
+            sys::sws_setColorspaceDetails(s.ctx, coefs, full, coefs, 1, 0, one, one);
+            Ok(s)
+        }
+    }
+
+    fn run(&self, src: &frame::Video) -> Result<frame::Video> {
+        let mut rgb = frame::Video::new(Pixel::RGBA, self.out.0, self.out.1);
+        // SAFETY: both frames are live, and as the context was made for
+        unsafe {
+            check(ffmpeg::sys::sws_scale_frame(
+                self.ctx,
+                rgb.as_mut_ptr(),
+                src.as_ptr(),
+            ))?;
+        }
+        Ok(rgb)
+    }
+}
+
+impl Drop for Scaler {
+    fn drop(&mut self) {
+        // SAFETY: ours alone, and null is fine
+        unsafe { ffmpeg::sys::sws_freeContext(self.ctx) }
+    }
+}
+
+fn check(code: c_int) -> Result<()> {
+    if code < 0 {
+        return Err(ffmpeg::Error::from(code).into());
+    }
+    Ok(())
+}
+
 fn fit(w: u32, h: u32, max_w: u32) -> (u32, u32) {
     if w <= max_w {
         (w & !1, h & !1)
@@ -308,6 +465,16 @@ fn fit(w: u32, h: u32, max_w: u32) -> (u32, u32) {
 
 fn secs(pts: i64, tb: Rational) -> f64 {
     pts as f64 * tb.numerator() as f64 / tb.denominator() as f64
+}
+
+/// Whether "end of file" was really the connection breaking: demuxers report
+/// both the same way, and only the I/O layer below knows which it was.
+fn read_failed(ictx: &ffmpeg::format::context::Input) -> bool {
+    // SAFETY: reads a field of the live context; `pb` is null for some formats
+    unsafe {
+        let pb = (*ictx.as_ptr()).pb;
+        !pb.is_null() && (*pb).error < 0 && (*pb).error != ffmpeg::sys::AVERROR_EOF
+    }
 }
 
 unsafe extern "C" fn interrupted(opaque: *mut c_void) -> c_int {
@@ -490,16 +657,24 @@ impl Decoder {
         let mut skip_until = 0.0;
         let mut drained = false;
         let mut ended = false; // everything is read, not all of it decoded
+        let mut failed = false; // … because reading broke off
         let mut errors = 0;
         while !sh.quit.load(Relaxed) {
-            while let Ok(Cmd::Seek(t)) = rx.try_recv() {
+            // only the newest of several quick skips
+            let mut next = rx.try_iter().last();
+            while let Some(Cmd::Seek(t)) = next {
                 let ts = (t * 1e6) as i64;
-                if self.ictx.seek(ts, i64::MIN..ts).is_ok() {
+                let sought = self.ictx.seek(ts, i64::MIN..ts).is_ok();
+                if sought {
                     self.vdec.flush();
                     if let Some(a) = self.audio.as_mut() {
                         a.dec.flush();
                     }
                     self.held.clear();
+                }
+                // another came during this one: its time is on the clock already
+                next = rx.try_iter().last();
+                if sought && next.is_none() {
                     sh.vq.lock().unwrap().clear();
                     audio.reset();
                     sh.set_base(t);
@@ -507,7 +682,10 @@ impl Decoder {
                     self.need_base = false;
                     drained = false;
                     ended = false;
+                    errors = 0;
+                    failed = false;
                     sh.eof.store(false, Relaxed);
+                    sh.failed.store(false, Relaxed);
                 }
             }
             if drained {
@@ -524,7 +702,7 @@ impl Decoder {
                     let _ = self.vdec.send_eof();
                     self.drain_video(sh, skip_until)?;
                     drained = true;
-                    sh.eof.store(true, Relaxed);
+                    if failed { &sh.failed } else { &sh.eof }.store(true, Relaxed);
                     continue;
                 }
             }
@@ -559,6 +737,7 @@ impl Decoder {
                     }
                     self.drain_audio(audio, skip_until)?;
                     ended = true;
+                    failed = read_failed(&self.ictx);
                 }
                 Err(e) => {
                     errors += 1;
@@ -566,7 +745,7 @@ impl Decoder {
                         // ~2s of nothing but errors: the stream is gone
                         eprintln!("giving up on stream: {e}");
                         drained = true;
-                        sh.eof.store(true, Relaxed);
+                        sh.failed.store(true, Relaxed);
                     }
                     thread::sleep(Duration::from_millis(5));
                 }
@@ -608,22 +787,11 @@ impl Decoder {
             };
             // made again when the source changes, as when the decoder falls
             // back from the GPU to software
-            let key = (src.format(), src.width(), src.height());
-            if self.scaler.as_ref().is_none_or(|(_, k)| *k != key) {
-                let (dw, dh) = fit(src.width(), src.height(), MAX_VIDEO_WIDTH);
-                let s = scaling::Context::get(
-                    src.format(),
-                    src.width(),
-                    src.height(),
-                    Pixel::RGBA,
-                    dw,
-                    dh,
-                    scaling::Flags::BILINEAR,
-                )?;
-                self.scaler = Some((s, key));
+            let key = ScaleKey::of(src, sh.max_w.load(Relaxed));
+            if self.scaler.as_ref().is_none_or(|s| s.key != key) {
+                self.scaler = Some(Scaler::new(key)?);
             }
-            let mut rgb = frame::Video::empty();
-            self.scaler.as_mut().unwrap().0.run(src, &mut rgb)?;
+            let rgb = self.scaler.as_ref().unwrap().run(src)?;
             let (w, h) = (rgb.width() as usize, rgb.height() as usize);
             let stride = rgb.stride(0);
             let data = rgb.data(0);
@@ -699,6 +867,20 @@ impl Decoder {
 mod tests {
     use super::*;
 
+    /// The same pure red in an HD file and in an SD one: both come out red.
+    #[test]
+    fn colours_follow_the_files_standard() {
+        for (w, h, yuv) in [(1920, 1080, [63, 102, 240]), (640, 480, [82, 90, 240])] {
+            let mut f = frame::Video::new(Pixel::YUV420P, w, h);
+            for (i, v) in yuv.into_iter().enumerate() {
+                f.data_mut(i).fill(v);
+            }
+            let s = Scaler::new(ScaleKey::of(&f, 1920)).unwrap();
+            let px = s.run(&f).unwrap().data(0)[..3].to_vec();
+            assert!(px[0] > 250 && px[1] < 6 && px[2] < 6, "{w}x{h}: {px:?}");
+        }
+    }
+
     /// A clip with a second of video before its first audio (a fragmented
     /// MP4), like some downloads: playback must still start.
     #[test]
@@ -750,6 +932,70 @@ mod tests {
         );
         drop(p);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A server that goes away halfway: that's not the end of the film.
+    #[test]
+    fn a_lost_connection_isnt_the_end() {
+        use std::io::{Read, Write};
+        let dir = std::env::temp_dir().join(format!("valo-lost-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let clip = dir.join("clip.mkv");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi"])
+            .args(["-i", "testsrc=size=640x360:rate=24", "-t", "20"])
+            .args(["-c:v", "libx264"])
+            .arg(&clip)
+            .status();
+        if !made.is_ok_and(|s| s.success()) {
+            eprintln!("no ffmpeg with libx264 here; skipping");
+            return;
+        }
+        let bytes = std::fs::read(&clip).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+        for whole in [true, false] {
+            let bytes = bytes.clone();
+            let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/clip.mkv", server.local_addr().unwrap());
+            thread::spawn(move || {
+                let half = bytes.len() / 2;
+                while let Ok((mut c, _)) = server.accept() {
+                    let mut buf = [0; 4096];
+                    let n = c.read(&mut buf).unwrap_or(0);
+                    let ask = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                    let from: usize = ask
+                        .split("range: bytes=")
+                        .nth(1)
+                        .and_then(|r| r.split('-').next()?.parse().ok())
+                        .unwrap_or(0);
+                    if !whole && from >= half && from < bytes.len() - 20_000 {
+                        continue; // gone; the index at the end still opens
+                    }
+                    let end = if whole || from >= half {
+                        bytes.len()
+                    } else {
+                        half
+                    };
+                    let _ = write!(
+                        c,
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {from}-{}/{}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                        bytes.len() - from,
+                        bytes.len() - 1,
+                        bytes.len()
+                    );
+                    let _ = c.write_all(&bytes[from..end]);
+                }
+            });
+            let audio = Arc::new(AudioShared::new(false, 48000));
+            let mut p = Player::open(&Source::Url { url, auth: None }, audio, false).unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(60);
+            while !p.lost() && !p.finished() && std::time::Instant::now() < deadline {
+                p.tick(0.1);
+                p.take_frame();
+                thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!((p.finished(), p.lost()), (whole, !whole));
+        }
     }
 
     /// With hardware decoding asked for, frames still come: from the GPU
