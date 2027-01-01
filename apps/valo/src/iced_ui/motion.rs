@@ -20,6 +20,8 @@ const DONE: f32 = 0.5 / 60.0;
 /// How long a page takes to come in, and from how far below.
 const ENTER: Duration = Duration::from_millis(380);
 const RISE: f32 = 36.0;
+/// How long one menu page takes to push the other out.
+pub const SLIDE: Duration = Duration::from_millis(280);
 
 enum What {
     Glide,
@@ -33,6 +35,17 @@ enum What {
 pub struct Motion<'a, Message> {
     content: Element<'a, Message>,
     what: What,
+    /// The page `content` pushes out, only drawn, and the side `content` comes
+    /// from: 1 the right, -1 the left.
+    leaving: Option<(Element<'a, Message>, f32)>,
+}
+
+impl<'a, Message> Motion<'a, Message> {
+    /// For a new `key`, slide in sideways and push this page out.
+    pub fn after(mut self, leaving: Option<(Element<'a, Message>, f32)>) -> Self {
+        self.leaving = leaving;
+        self
+    }
 }
 
 /// The wheel glides in everything that scrolls in `content`.
@@ -40,6 +53,7 @@ pub fn glide<'a, Message>(content: impl Into<Element<'a, Message>>) -> Motion<'a
     Motion {
         content: content.into(),
         what: What::Glide,
+        leaving: None,
     }
 }
 
@@ -52,6 +66,7 @@ pub fn enter<'a, Message>(
     Motion {
         content: content.into(),
         what: What::Enter { key, cover },
+        leaving: None,
     }
 }
 
@@ -64,6 +79,10 @@ struct State {
     /// When the page was first drawn: loading it mustn't eat the movement.
     since: Option<Instant>,
     entering: bool,
+    /// Sideways, from this side; 0: up from below.
+    side: f32,
+    /// Where everything in the page on its way out is.
+    leaving: layout::Node,
 }
 
 /// The part of `left` to scroll after `dt` seconds.
@@ -75,6 +94,14 @@ fn step(left: Vector, dt: f32) -> Vector {
 }
 
 impl State {
+    fn takes(&self) -> Duration {
+        if self.side == 0.0 {
+            ENTER
+        } else {
+            SLIDE
+        }
+    }
+
     fn wheel(&mut self, x: f32, y: f32) {
         // turning back stops at once
         if self.left.x * x < 0.0 || self.left.y * y < 0.0 {
@@ -91,7 +118,7 @@ impl State {
     fn come(&self) -> f32 {
         match self.since {
             _ if !self.entering || ease::still() => 1.0,
-            Some(t) => ease::progress(t, ENTER, Instant::now()),
+            Some(t) => ease::progress(t, self.takes(), Instant::now()),
             None => 0.0,
         }
     }
@@ -114,6 +141,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
             key,
             since: None,
             entering,
+            side: 0.0,
+            leaving: layout::Node::default(),
         })
     }
 
@@ -128,9 +157,19 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
                 st.key.clone_from(key);
                 st.since = None;
                 st.entering = true;
+                st.side = self.leaving.as_ref().map_or(0.0, |l| l.1);
+                if self.leaving.is_some() {
+                    // it goes as it was: scrolled, its pictures there
+                    tree.children.truncate(1);
+                    tree.children.insert(0, Tree::new(&self.content));
+                }
             }
         }
-        tree.diff_children(std::slice::from_ref(&self.content));
+        tree.children[0].diff(&self.content);
+        match &self.leaving {
+            Some((page, _)) if tree.children.len() > 1 => tree.children[1].diff(page),
+            _ => tree.children.truncate(1),
+        }
     }
 
     fn size(&self) -> Size<Length> {
@@ -147,6 +186,10 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
+        if let (Some((page, _)), Some(child)) = (&mut self.leaving, tree.children.get_mut(1)) {
+            let st = tree.state.downcast_mut::<State>();
+            st.leaving = page.as_widget_mut().layout(child, renderer, limits);
+        }
         self.content
             .as_widget_mut()
             .layout(&mut tree.children[0], renderer, limits)
@@ -182,7 +225,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
         if let Event::Window(window::Event::RedrawRequested(now)) = event {
             if st.entering {
                 let since = *st.since.get_or_insert(*now);
-                st.entering = !ease::still() && now.saturating_duration_since(since) < ENTER;
+                st.entering = !ease::still() && now.saturating_duration_since(since) < st.takes();
                 // one more once it's there, for its last step
                 shell.request_redraw();
             }
@@ -221,7 +264,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let come = tree.state.downcast_ref::<State>().come();
+        let st = tree.state.downcast_ref::<State>();
+        let come = st.come();
         let child = &tree.children[0];
         let content = self.content.as_widget();
         let What::Enter { cover, .. } = &self.what else {
@@ -233,6 +277,27 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
         let Some(seen) = layout.bounds().intersection(viewport) else {
             return;
         };
+        if st.side != 0.0 {
+            let w = layout.bounds().width * st.side;
+            let at = Vector::new((1.0 - come) * w, 0.0);
+            renderer.with_layer(seen, |r| {
+                r.with_translation(at, |r| {
+                    content.draw(child, r, theme, style, layout, cursor, &(seen - at));
+                });
+            });
+            if let (Some((page, _)), Some(child)) = (&self.leaving, tree.children.get(1)) {
+                let at = at - Vector::new(w, 0.0);
+                let corner = layout.position() - iced::Point::ORIGIN;
+                let layout = Layout::with_offset(corner, &st.leaving);
+                renderer.with_layer(seen, |r| {
+                    r.with_translation(at, |r| {
+                        let (page, away) = (page.as_widget(), mouse::Cursor::Unavailable);
+                        page.draw(child, r, theme, style, layout, away, &(seen - at));
+                    });
+                });
+            }
+            return;
+        }
         let moved = Vector::new(0.0, (1.0 - come) * RISE);
         // what scrolls clips itself to this: moved down, it would cover the status line
         let visible = seen - moved;

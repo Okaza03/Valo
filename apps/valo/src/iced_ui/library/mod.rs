@@ -70,7 +70,24 @@ pub enum View {
     Viewed,
 }
 
+/// The menu page just left, which slides out as the next one slides in.
+struct Left {
+    view: View,
+    /// How far down it was.
+    y: f32,
+    side: f32,
+    at: Instant,
+}
+
 impl View {
+    /// Where `to` comes in from when both are in the menu: 1 from the right, -1 from the left.
+    fn beside(&self, to: &View) -> Option<f32> {
+        let menu = [View::Home, View::Movies, View::Series, View::Streaming];
+        let at = |v: &View| menu.iter().position(|m| m == v);
+        let (from, to) = (at(self)?, at(to)?);
+        (from != to).then_some(if to > from { 1.0 } else { -1.0 })
+    }
+
     /// Pages opened from another page: Back returns to it.
     fn nested(&self) -> bool {
         matches!(
@@ -271,6 +288,9 @@ pub struct Library {
     menu: bool,
     /// How far down the page is scrolled, and how much of it shows.
     page_y: f32,
+    /// The same for the page being drawn: one on its way out has its own.
+    drawn_y: std::cell::Cell<f32>,
+    left: Option<Left>,
     page_h: std::cell::Cell<f32>,
     /// Something was just clicked: tick at once for what it started.
     poked: bool,
@@ -347,6 +367,8 @@ impl Library {
             hovered: None,
             menu: false,
             page_y: 0.0,
+            drawn_y: std::cell::Cell::new(0.0),
+            left: None,
             page_h: std::cell::Cell::new(1200.0),
             poked: false,
             row_offsets: std::collections::HashMap::new(),
@@ -465,7 +487,7 @@ impl Library {
     /// what `top` is off by, and scrolling.
     pub(super) fn hot_near(&self, top: f32) -> cards::Hot<'_> {
         let h = self.page_h.get();
-        let y = self.page_y - top;
+        let y = self.drawn_y.get() - top;
         cards::Hot {
             near: Some((y - h, y + 2.0 * h)),
             ..self.hot()
@@ -489,6 +511,7 @@ impl Library {
         self.hovered = None;
         self.row_over = None;
         self.page_y = 0.0;
+        self.left = None;
         let rows = self.row_offsets.drain().map(|(id, _)| (id, 0.0, 0.0));
         Out::ScrollTo(rows.chain([(PAGE.to_owned(), 0.0, 0.0)]).collect())
     }
@@ -510,10 +533,18 @@ impl Library {
             self.history.clear();
         }
         self.ahead.clear(); // a new page: nothing to go forward to
-        self.view = v;
+        let side = self.view.beside(&v).filter(|_| self.search.is_empty());
+        let (from, y) = (std::mem::replace(&mut self.view, v), self.page_y);
         self.details_work();
         self.search.clear();
-        self.arrive()
+        let out = self.arrive();
+        self.left = side.map(|side| Left {
+            view: from,
+            y,
+            side,
+            at: Instant::now(),
+        });
+        out
     }
 
     fn back(&mut self) -> Out {
@@ -1187,51 +1218,35 @@ impl Library {
             let left = if admin { 220.0 } else { 0.0 } + if side_nav { 216.0 } else { 0.0 };
             let w = size.width - left;
             self.page_h.set(size.height);
-            let page: Element<Msg> = if !self.search.trim().is_empty() {
+            let searching = !self.search.trim().is_empty();
+            let scrolls = |page| {
+                scrollable(column![page, space().height(40)])
+                    .id(PAGE)
+                    .on_scroll(|v| Msg::PageAt(v.absolute_offset().y))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .style(scroll_style)
+            };
+            // the menu page that's on its way out, as it was scrolled
+            let left = self.left.as_ref().filter(|l| {
+                !crate::iced_ui::ease::still() && !searching && l.at.elapsed() < motion::SLIDE * 2
+            });
+            let leaving = left.map(|l| {
+                self.drawn_y.set(l.y);
+                (scrolls(self.page(lib, &l.view, env, w)).into(), l.side)
+            });
+            self.drawn_y.set(self.page_y);
+            let page = scrolls(if searching {
                 self.search_page(lib, env, w)
             } else {
-                match &self.view {
-                    View::Home => self.home(lib, env, w),
-                    View::Movies => self.grid_page(lib, Kind::Movie, env, w),
-                    View::Series => self.grid_page(lib, Kind::Series, env, w),
-                    View::Person(name) => self.person_page(lib, name, env, w),
-                    View::Profile => self.profile_page(lib, env, w),
-                    View::Streaming => self.streaming_page(lib, env, w),
-                    View::Admin => self.admin.view(
-                        &self.client,
-                        lib,
-                        env.images,
-                        self.user.as_deref().unwrap_or(""),
-                        w,
-                    ),
-                    View::Viewed => self.viewed_page(lib, env, w),
-                    View::Details(id) => match lib.find(id) {
-                        Some(item) if item.kind == Kind::Movie => {
-                            self.movie_page(lib, item, env, w)
-                        }
-                        Some(item) => self.series_page(lib, item, env, w),
-                        None => match self.discover.remote.get(id) {
-                            Some(item) => self.remote_page(lib, item, env, w),
-                            None => muted_center("This title isn't on the server any more"),
-                        },
-                    },
-                    View::Episode(_, ep) => match lib.find_episode(ep) {
-                        Some((s, si, ei)) => self.episode_page(s, si, ei, env, w),
-                        None => muted_center("This episode isn't on the server any more"),
-                    },
-                }
-            };
-            let page = scrollable(column![page, space().height(40)])
-                .id(PAGE)
-                .on_scroll(|v| Msg::PageAt(v.absolute_offset().y))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(scroll_style);
+                self.page(lib, &self.view, env, w)
+            });
             let page = motion::enter(
-                format!("{:?} {}", self.view, !self.search.trim().is_empty()),
+                format!("{:?} {searching}", self.view),
                 Some(style::BG()),
                 page,
-            );
+            )
+            .after(leaving);
             let mut page: Element<Msg> = if admin {
                 row![
                     self.admin
@@ -1254,6 +1269,44 @@ impl Library {
             stack![page, outside].into()
         })
         .into()
+    }
+
+    /// The page of `view`, without what scrolls it.
+    fn page<'a>(
+        &'a self,
+        lib: &'a api::Library,
+        view: &'a View,
+        env: Env<'a>,
+        w: f32,
+    ) -> Element<'a, Msg> {
+        match view {
+            View::Home => self.home(lib, env, w),
+            View::Movies => self.grid_page(lib, Kind::Movie, env, w),
+            View::Series => self.grid_page(lib, Kind::Series, env, w),
+            View::Person(name) => self.person_page(lib, name, env, w),
+            View::Profile => self.profile_page(lib, env, w),
+            View::Streaming => self.streaming_page(lib, env, w),
+            View::Admin => self.admin.view(
+                &self.client,
+                lib,
+                env.images,
+                self.user.as_deref().unwrap_or(""),
+                w,
+            ),
+            View::Viewed => self.viewed_page(lib, env, w),
+            View::Details(id) => match lib.find(id) {
+                Some(item) if item.kind == Kind::Movie => self.movie_page(lib, item, env, w),
+                Some(item) => self.series_page(lib, item, env, w),
+                None => match self.discover.remote.get(id) {
+                    Some(item) => self.remote_page(lib, item, env, w),
+                    None => muted_center("This title isn't on the server any more"),
+                },
+            },
+            View::Episode(_, ep) => match lib.find_episode(ep) {
+                Some((s, si, ei)) => self.episode_page(s, si, ei, env, w),
+                None => muted_center("This episode isn't on the server any more"),
+            },
+        }
     }
 
     /// Loading, or why it couldn't.
@@ -1951,7 +2004,15 @@ pub(super) fn scroll_style(_: &iced::Theme, s: scrollable::Status) -> scrollable
 
 #[cfg(test)]
 mod tests {
-    use super::hover;
+    use super::{hover, View};
+
+    #[test]
+    fn menu_pages_come_in_from_their_side() {
+        assert_eq!(View::Home.beside(&View::Series), Some(1.0));
+        assert_eq!(View::Streaming.beside(&View::Movies), Some(-1.0));
+        assert_eq!(View::Movies.beside(&View::Movies), None);
+        assert_eq!(View::Home.beside(&View::Details("x".into())), None);
+    }
 
     #[test]
     fn leaving_a_card_keeps_the_next_ones_hover() {
