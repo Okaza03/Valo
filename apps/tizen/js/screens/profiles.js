@@ -127,7 +127,7 @@ export function profilesScreen(model, s) {
     }
     return h("div", { class: "layer center" }, h("div", { class: "profiles" },
       h("h1", null, manage ? "Manage profiles" : "Who's watching?"),
-      h("div", { class: "mono muted", style: "font-size:12rem;margin-top:8rem" }, prefs.user || ""),
+      h("div", { class: "mono muted", style: "font-size:13rem;margin-top:8rem" }, prefs.user || ""),
       body,
       h("div", { class: "btns" },
         !list && s.error ? button("retry", "Try again", () => model.chooseProfile()) : null,

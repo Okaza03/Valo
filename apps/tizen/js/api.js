@@ -111,7 +111,7 @@ export function finishLibrary(raw, base) {
           return {
             id: "episode:" + (str(e.id) || es), number: num(e.number) || 0, title: str(e.title), overview: str(e.overview),
             still: fix(e.still), duration: num(e.duration), stream: es, aired: e.aired ? String(e.aired).slice(0, 10) : null,
-            score: num(e.score), file: e.file || null, subtitles: subs(e.subtitles),
+            score: num(e.score), file: e.file || null, subtitles: subs(e.subtitles), markers: e.markers || null,
             unavailable: !!e.unavailable || out.unavailable,
           };
         }).sort((a, b) => a.number - b.number),

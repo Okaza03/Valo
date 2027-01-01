@@ -16,7 +16,8 @@ export function homeScreen(model) {
 
   // the hero and backdrop follow focus without redrawing the rows, once focus
   // rests on a title: a backdrop can be 4K, too much to load for each card passed
-  let hero, backdrop, resting;
+  let hero, backdrop, resting, heroWas = null;
+  const heroOf = i => JSON.stringify([prefs.potato, i.id, i.title, i.logo, i.backdrop, i.poster, i.overview, metaLine(i), moving.art.has(i.backdrop)]);
   function heroSoon(item) {
     clearTimeout(resting);
     resting = setTimeout(() => showHero(item), HERO_REST_MS);
@@ -24,11 +25,16 @@ export function homeScreen(model) {
   function showHero(item) {
     if (!hero || item === focusedItem) return;
     focusedItem = item;
+    heroWas = item && heroOf(item);
     while (hero.firstChild) hero.removeChild(hero.firstChild);
     while (backdrop.firstChild) backdrop.removeChild(backdrop.firstChild);
     if (!item) return;
     const bd = !prefs.potato && (item.backdrop || item.poster);
-    if (bd) [].concat(art(bd, media, 640)).forEach(n => backdrop.appendChild(n));
+    // fades in once it's loaded (app.css)
+    if (bd) [].concat(art(bd, media, 640)).forEach(n => {
+      n.addEventListener("load", () => n.classList.add("in"));
+      backdrop.appendChild(n);
+    });
     hero.appendChild(item.logo
       ? logo(item.logo, media, item.title)
       : h("h1", { class: "clamp" }, item.title));
@@ -39,29 +45,44 @@ export function homeScreen(model) {
   // what the page was last drawn from: coming back to it, or a sync that
   // changed nothing here, needn't make hundreds of cards again
   let rows = [], drawn = null;
+  // the rows on the page by title: one that comes out the same stays, cards and all
+  let made = new Map();
+  const plain = x => JSON.stringify(x, (k, v) => (k === "item" ? undefined : v));
   function same() {
     rows = model.homeRows(model.library);
     const now = {
       library: model.library, moving: moving.art, potato: prefs.potato,
-      rest: JSON.stringify([model.shownName, model.client.name, model.discover.sources().length, rows], (k, v) => (k === "item" ? undefined : v)),
+      rest: plain([model.shownName, model.client.name, model.discover.sources().length, rows]),
     };
     const is = !!drawn && drawn.library === now.library && drawn.moving === now.moving && drawn.potato === now.potato && drawn.rest === now.rest;
+    // these two change how every card looks
+    if (drawn && (drawn.moving !== now.moving || drawn.potato !== now.potato)) made.clear();
     drawn = now;
     return is;
   }
 
   function build() {
     clearTimeout(resting);
-    hero = h("div", { class: "hero" });
-    backdrop = h("div", { class: "backdrop" });
-    const keep = focusedItem;
-    focusedItem = null;
+    const keep = focusedItem && (model.discover.find(model.library, focusedItem.id) || focusedItem);
+    // the same title, and nothing new about it: its artwork stays up
+    if (keep && heroOf(keep) === heroWas) focusedItem = keep;
+    else {
+      hero = h("div", { class: "hero" });
+      backdrop = h("div", { class: "backdrop" });
+      focusedItem = null;
+    }
+    const before = made;
+    made = new Map();
+    const section = row => {
+      const now = plain(row), old = before.get(row.title);
+      const el = old && old.now === now ? old.el : h("section", null, h("div", { class: "row-title mono" }, row.title), titleRow(row));
+      made.set(row.title, { now, el });
+      return el;
+    };
     const list = scroller("vscroll rows", { "data-sk": "home", style: "flex:1" }, [
       rows.length ? null : h("div", { class: "muted", style: "margin:0 var(--edge);font-size:18rem" }, "No movies or series were found on this server."),
-      rows.map(row => h("section", null,
-        h("div", { class: "row-title mono" }, row.title),
-        titleRow(row)))]);
-    const tree = h("div", { class: "layer", style: "display:flex;flex-direction:column" },
+      rows.map(section)]);
+    const tree = h("div", { class: "layer home", style: "display:flex;flex-direction:column" },
       backdrop, topBar(model, "home"), hero, list);
     showHero(keep || (rows[0] && rows[0].cards[0] ? rows[0].cards[0].item : null));
     return tree;

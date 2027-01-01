@@ -67,12 +67,15 @@ export const moving = { art: new Set() };
 
 /**
  * An image filling its box, `width` rem wide, the MOVING band over it while
- * its title is being moved.
+ * its title is being moved. `missing()` takes its place when it can't be had.
  */
-export function art(url, media, width) {
+export function art(url, media, width, missing) {
   if (!url) return null;
   const img = h("img", { alt: "" });
-  img.addEventListener("error", () => { img.style.visibility = "hidden"; });
+  img.addEventListener("error", () => {
+    img.style.visibility = "hidden";
+    if (missing && img.parentNode) img.parentNode.replaceChild(missing(), img);
+  });
   picture(img, media(url), width);
   if (!moving.art.has(url)) return img;
   return [img, h("div", { class: "moving" }, h("div", null, "MOVING"))];
@@ -84,8 +87,8 @@ export function art(url, media, width) {
  */
 export function card(k, media, o) {
   const box = h("div", { class: "art", style: "padding-top:" + (o.ratio * 100).toFixed(3) + "%" });
-  if (o.art) add(box, art(o.art, media, o.width));
-  else add(box, h("div", { class: "placeholder", style: "background:" + colorFor(o.title) }, h("span", null, o.title)));
+  const missing = () => h("div", { class: "placeholder", style: "background:" + colorFor(o.title) }, h("span", null, o.title));
+  add(box, o.art ? art(o.art, media, o.width, missing) : missing());
   if (o.watched) add(box, h("div", { class: "sash" }, h("div", null, "WATCHED")));
   if (o.progress > 0) add(box, h("div", { class: "bar" }, h("div", { style: "width:" + Math.min(100, o.progress * 100) + "%" })));
   if (o.plays) add(box, h("div", { class: "play" }, "▶"));
@@ -106,8 +109,8 @@ export function personCard(k, media, name, photo, role, onclick) {
 /** A round photo, `size` rem across, or the name's initial. */
 export function round(name, photo, media, size) {
   const px = "width:" + size + "rem;height:" + size + "rem;";
-  return h("div", { class: "art round", style: px + (photo ? "" : "background:" + colorFor(name) + ";font-size:" + size * 0.36 + "rem") },
-    photo ? art(photo, media, size) : (name.charAt(0).toUpperCase() || "?"));
+  const initial = () => h("div", { class: "initial", style: "background:" + colorFor(name) + ";font-size:" + size * 0.36 + "rem" }, name.charAt(0).toUpperCase() || "?");
+  return h("div", { class: "art round", style: px }, photo ? art(photo, media, size, initial) : initial());
 }
 
 /** "Movies  12" over a row. */
@@ -199,7 +202,9 @@ export function scroller(cls, props, children) {
 
 /** A title's logo, in place of its name. */
 export function logo(url, media, title) {
-  return picture(h("img", { class: "logo", alt: title }), media(url), 400, "image/png");
+  const img = h("img", { class: "logo", alt: title });
+  img.addEventListener("error", () => { if (img.parentNode) img.parentNode.replaceChild(h("h1", { class: "clamp" }, title), img); });
+  return picture(img, media(url), 400, "image/png");
 }
 
 /** A short message at the bottom of the screen. */
