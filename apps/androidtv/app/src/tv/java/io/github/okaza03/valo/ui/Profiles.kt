@@ -88,7 +88,7 @@ private fun Grid(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (manage) "Manage profiles" else "Who's watching?", fontSize = 40.sp, fontWeight = FontWeight.Black, color = TEXT)
             Spacer(Modifier.height(8.dp))
-            MonoText(model.prefs.user.orEmpty(), 12.sp, MUTED)
+            MonoText(model.prefs.user.orEmpty(), 13.sp, MUTED)
             Spacer(Modifier.height(40.dp))
             if (list == null) {
                 Text(if (model.busy) "Loading profiles…" else "", color = MUTED, fontSize = 16.sp)
@@ -160,7 +160,7 @@ private fun Tile(name: String, color: Color?, tags: String, modifier: Modifier, 
         Text(name, color = TEXT, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (tags.isNotEmpty()) {
             Spacer(Modifier.height(4.dp))
-            MonoText(tags, 11.sp, if (tags.startsWith("Kids")) OK else MUTED)
+            MonoText(tags, 13.sp, if (tags.startsWith("Kids")) OK else MUTED)
         }
     }
 }
@@ -232,7 +232,7 @@ private fun EditPanel(model: AppModel, d: ProfileDraft, set: (ProfileDraft) -> U
         )
         if (d.kid) {
             Spacer(Modifier.height(14.dp))
-            MonoText("Age limit: only titles rated for this age or younger", 12.sp, MUTED)
+            MonoText("Age limit: only titles rated for this age or younger", 13.sp, MUTED)
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (a in PROFILE_AGES) TvButton("$a", { set(d.copy(age = a)) }, selected = d.age == a)

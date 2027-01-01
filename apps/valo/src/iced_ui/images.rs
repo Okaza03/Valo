@@ -182,6 +182,12 @@ impl Cache {
         }
     }
 
+    /// Whether [`Cache::get`] would find it, without asking for it.
+    pub fn ready(&self, url: &str, v: Variant) -> bool {
+        let map = self.map.borrow();
+        matches!(map.get(&(url.to_owned(), v)), Some(State::Ready(..)))
+    }
+
     /// One download less on its way.
     fn settled(&self) {
         self.waiting.set(self.waiting.get().saturating_sub(1));

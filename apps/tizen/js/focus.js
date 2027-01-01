@@ -100,15 +100,18 @@ export function move(dir) {
   for (let i = 0; i < all.length; i++) {
     if (all[i] !== cur && !rowOf(all[i])) candidates.push(all[i]);
   }
-  // of the rows only the next one that way, not every card of every row
-  let near = null, nearBy = Infinity;
-  const rows = layer.querySelectorAll("[data-row]");
-  for (let i = 0; i < rows.length; i++) {
-    if (rows[i] === curRow || !(rows[i].valoRow ? rows[i].valoRow.cards.length : rows[i].firstElementChild.firstElementChild)) continue;
+  // of the rows only the next one that way, not every card of every row. They
+  // come top to bottom on the page, so the first one past `cur` is it: a big
+  // library has hundreds, and measuring them all took longer than drawing the move
+  let near = null;
+  const rows = Array.prototype.slice.call(layer.querySelectorAll("[data-row]"));
+  const up = dir === "up", from = rows.indexOf(curRow);
+  for (let i = from >= 0 ? from + (up ? -1 : 1) : up ? rows.length - 1 : 0; i >= 0 && i < rows.length && !near; i += up ? -1 : 1) {
+    if (!(rows[i].valoRow ? rows[i].valoRow.cards.length : rows[i].firstElementChild.firstElementChild)) continue;
     const r = rect(rows[i]);
-    const by = dir === "up" ? a.top - r.top : r.top - a.top;
-    const inLine = sideways && Math.abs(r.top + r.height / 2 - a.top - a.height / 2) <= Math.max(a.height, r.height) / 2;
-    if (sideways ? inLine : by > 0 && by < nearBy) { near = rows[i]; nearBy = by; }
+    if (sideways && r.top >= a.bottom) break;
+    const inLine = Math.abs(r.top + r.height / 2 - a.top - a.height / 2) <= Math.max(a.height, r.height) / 2;
+    if (sideways ? inLine : up ? r.top < a.top : r.top > a.top) near = rows[i];
   }
   if (near) {
     candidates = candidates.concat(near.valoRow ? enter(near, a) : Array.prototype.slice.call(near.firstElementChild.children));
@@ -236,7 +239,8 @@ export function restoreScroll(root, saved) {
   root.querySelectorAll("[data-sk]").forEach(el => {
     const s = saved[el.dataset.sk];
     if (!s) return;
-    if (s[0].x) scrollNow(el, "x", s[0].x);
+    // a row can start further along than it was left
+    if (s[0].x !== scrolled(el.firstElementChild).x) scrollNow(el, "x", s[0].x);
     if (s[0].y) scrollNow(el, "y", s[0].y);
     if (s[1]) el.dataset.last = s[1];
   });

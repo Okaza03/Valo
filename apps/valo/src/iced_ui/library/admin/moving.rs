@@ -59,7 +59,7 @@ impl State {
         }
     }
 
-    pub fn update(&mut self, m: Msg, items: &[Item]) -> Option<JobFn> {
+    pub fn update(&mut self, m: Msg, items: &[&Item]) -> Option<JobFn> {
         match m {
             Msg::Search(s) => self.search = s,
             Msg::Fold(k) => {
@@ -68,7 +68,7 @@ impl State {
                 }
             }
             Msg::Set(id, on) => {
-                let item = items.iter().find(|i| i.id == id)?.clone();
+                let item = Item::clone(items.iter().find(|i| i.id == id)?);
                 // show it at once; the reload after the change confirms it
                 if let Some(m) = self.marked.data.as_mut() {
                     if on {

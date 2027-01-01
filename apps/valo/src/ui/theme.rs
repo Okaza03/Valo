@@ -44,7 +44,7 @@ impl From<String> for Mode {
 
 impl Mode {
     pub const ALL: [(Mode, &'static str); 6] = [
-        (Mode::System, "Same as the system"),
+        (Mode::System, "System"),
         (Mode::Dark, "Dark"),
         (Mode::Light, "Light"),
         (Mode::Black, "Black"),
@@ -371,7 +371,7 @@ const VALO: Spec = Spec {
     logo_badge: false,
     continue_logo: true,
     hover_outline: 2.0,
-    hover_grow: 4.0,
+    hover_grow: 7.0,
     row_title: 13.0,
     player: PlayerLook {
         layout: PlayerLayout::Center,
@@ -667,7 +667,8 @@ pub fn palette(skin: Skin, mode: Mode) -> Palette {
             line: rgb(220, 220, 226),
             line_hi: rgb(176, 176, 186),
             text: rgb(20, 20, 24),
-            muted: rgb(104, 106, 114),
+            // also read over artwork faded to light
+            muted: rgb(74, 76, 84),
             ink: Color32::WHITE,
             primary: rgb(20, 20, 24),
             error: rgb(200, 40, 30),

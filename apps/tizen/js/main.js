@@ -10,6 +10,8 @@ import { playerScreen } from "./screens/player.js";
 import { gridScreen, searchScreen, streamingScreen } from "./screens/browse.js";
 import { personScreen, profileScreen } from "./screens/people.js";
 import { showPopups } from "./popups.js";
+import { h, button } from "./dom.js";
+import { modal } from "./ui.js";
 import { loadWebapis } from "./video.js";
 import { prefs } from "./store.js";
 
@@ -93,6 +95,10 @@ model.listeners.push(render);
 let holdTimer = null;
 let held = false;
 let enterDown = false;
+/** What OK went down on: focus can move on before it's let go. */
+let pressed = null;
+/** The line that fills while OK is held. */
+const holdLine = h("div", { class: "holdline" }, h("div"));
 /** The last move isn't on the screen yet. */
 let drawing = false;
 
@@ -104,7 +110,12 @@ function back() {
     return;
   }
   if (shown && shown.back && shown.back()) return;
-  if (!model.back()) exit();
+  if (model.back()) return;
+  if (model.screen.name !== "home") return exit();
+  const box = modal(420, () => [
+    h("h1", null, "Leave Valo?"),
+    h("div", { class: "btns" }, button("leave", "Leave", exit, { primary: true }), button("stay", "Stay", () => box.close())),
+  ], "leave");
 }
 
 function exit() {
@@ -135,11 +146,13 @@ document.addEventListener("keydown", e => {
     if (e.repeat || enterDown) return;
     enterDown = true;
     held = false;
-    const f = focused();
+    const f = pressed = focused();
     clearTimeout(holdTimer);
     if (f && f.hold) {
+      if (!prefs.potato) (f.querySelector(".art") || f).appendChild(holdLine);
       holdTimer = setTimeout(() => {
         held = true;
+        holdLine.remove();
         f.hold();
       }, HOLD_MS);
     }
@@ -161,9 +174,10 @@ document.addEventListener("keyup", e => {
   if (e.keyCode !== KEY.ENTER || !enterDown) return;
   enterDown = false;
   clearTimeout(holdTimer);
+  holdLine.remove();
   if (held) return;
   const f = focused();
-  if (f) f.click();
+  if (f && pressed && f.dataset.k === pressed.dataset.k) f.click();
 });
 
 function isTyping() {

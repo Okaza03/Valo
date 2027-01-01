@@ -87,8 +87,11 @@ export function detailsScreen(model, s) {
           }))));
       }
       const sn = item.seasons[season] || item.seasons[0];
-      const info = h("div", { class: "ep-info" });
+      const info = h("div", { class: "ep-info" + (!remote || sn.episodes.some(ep => ep.overview) ? " kept" : "") });
+      // coming down from the play button lands on the episode it plays
+      const start = next ? sn.episodes.indexOf(next.episode) : -1;
       const showEp = ep => {
+        if (!ep) return;
         shownEp = ep;
         while (info.firstChild) info.removeChild(info.firstChild);
         const meta = [epCode(sn, ep.number, true) + " of " + sn.episodes.length];
@@ -104,7 +107,7 @@ export function detailsScreen(model, s) {
       };
       sections.push(h("section", null,
         h("div", { class: "row-title mono" }, seasonLabel(sn), h("span", { class: "count" }, String(sn.episodes.length))),
-        cardRow({ "data-sk": "eps/" + season }, sn.episodes.map(ep => ({ k: "ep/" + ep.id, make: () => {
+        cardRow({ "data-sk": "eps/" + season + (next ? "/" + next.episode.id : "") }, sn.episodes.map(ep => ({ k: "ep/" + ep.id, make: () => {
           const e = model.entry(ep.id);
           const sub = ["E" + ep.number];
           if (ep.duration > 0) sub.push(fmtRuntime(ep.duration));
@@ -121,9 +124,10 @@ export function detailsScreen(model, s) {
             { text: "Play from the beginning", onclick: () => play(ep.id, true) },
           ], el, el);
           return el;
-        } })), { width: 280, height: cardHeight(280, 9 / 16) }),
+        } })), { width: 280, height: cardHeight(280, 9 / 16), start }),
         info));
-      if (shownEp && sn.episodes.indexOf(shownEp) >= 0) showEp(shownEp);
+      // always one of them, in a space that's kept: the page would jump as focus got here
+      showEp(shownEp && sn.episodes.indexOf(shownEp) >= 0 ? shownEp : sn.episodes[start] || sn.episodes[0]);
     }
 
     // ---- cast and crew, and "You might also like"
@@ -142,7 +146,7 @@ export function detailsScreen(model, s) {
         rows.length ? panel("info", series || remote ? "Info" : "File · Metadata", rows) : null,
         quotes.length ? panel("critics", "From critics", null, quotes.map(r => h("div", null,
           h("div", { class: "quote clamp" }, "“" + r.quote + "”"),
-          h("div", { class: "muted", style: "font-size:12rem" }, "— " + [r.source, r.score].filter(Boolean).join(" · "))))) : null));
+          h("div", { class: "muted", style: "font-size:13rem" }, "— " + [r.source, r.score].filter(Boolean).join(" · "))))) : null));
     }
 
     const bd = !prefs.potato && (item.backdrop || item.poster);

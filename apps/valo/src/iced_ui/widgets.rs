@@ -423,7 +423,7 @@ pub fn small_icon_button_maybe<'a, M: Clone + 'a>(
     let col = if enabled {
         style::TEXT()
     } else {
-        style::TEXT().scale_alpha(0.4)
+        style::soft(0.4)
     };
     button(container(icon::icon(ic, col, 30.0)).center(30))
         .width(30)

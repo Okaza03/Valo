@@ -2,6 +2,9 @@
 // server artwork, and how numbers and dates are written.
 package io.github.okaza03.valo.ui
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.BoxScope
 import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
@@ -133,14 +136,23 @@ fun memoryBytes(context: Context): Long =
 const val ART_MEMORY = 0.12
 
 /**
- * A server image; a plain tile while it loads or when there is none. The
+ * A server image; a plain tile while it loads or when there is none, and
+ * `missing` when it can't be loaded. The
  * artwork of a title being moved carries the MOVING band, wherever it shows.
  */
 @Composable
-fun Art(url: String?, modifier: Modifier = Modifier, scale: ContentScale = ContentScale.Crop) {
+fun Art(
+    url: String?, modifier: Modifier = Modifier, scale: ContentScale = ContentScale.Crop,
+    missing: @Composable BoxScope.() -> Unit = {},
+) {
+    var failed by remember(url) { mutableStateOf(false) }
     Box(modifier.background(SURFACE)) {
         if (url != null) {
-            AsyncImage(model = artwork(url), contentDescription = null, contentScale = scale, modifier = Modifier.fillMaxSize())
+            AsyncImage(
+                model = artwork(url), contentDescription = null, contentScale = scale, modifier = Modifier.fillMaxSize(),
+                onSuccess = { failed = false }, onError = { failed = true },
+            )
+            if (failed) missing()
             if (url in movingArt) MovingTape()
         }
     }
@@ -178,12 +190,20 @@ fun MovingTape(modifier: Modifier = Modifier) {
     }
 }
 
-/** A title's logo, drawn as is: no tile behind it. */
+/** A title's logo, drawn as is: no tile behind it. Its name when it can't be loaded. */
 @Composable
 fun Logo(url: String, title: String, modifier: Modifier = Modifier) {
+    var failed by remember(url) { mutableStateOf(false) }
+    if (failed) {
+        BasicText(
+            title, modifier, TextStyle(color = TEXT, fontSize = 30.sp, fontWeight = FontWeight.Bold, fontFamily = Sans),
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+        return
+    }
     AsyncImage(
         model = url, contentDescription = title, contentScale = ContentScale.Fit,
-        alignment = Alignment.CenterStart, modifier = modifier,
+        alignment = Alignment.CenterStart, modifier = modifier, onError = { failed = true },
     )
 }
 

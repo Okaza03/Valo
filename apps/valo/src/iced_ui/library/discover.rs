@@ -65,7 +65,9 @@ impl Library {
 
     /// This page was opened from the Streaming tab.
     pub(super) fn came_from_streaming(&self) -> bool {
-        self.history.last() == Some(&View::Streaming)
+        self.history
+            .last()
+            .is_some_and(|p| p.view == View::Streaming && p.search.is_empty())
     }
 
     /// Cards for catalog titles: ours as usual, the addon's marked as not
@@ -332,7 +334,7 @@ impl Library {
             container(link(
                 "Back",
                 13.0,
-                style::TEXT().scale_alpha(0.8),
+                style::soft(0.8),
                 Some((Icon::ChevronLeft, false)),
                 Msg::Back,
             ))
@@ -364,7 +366,7 @@ impl Library {
             kinds.push(item.genres.join(" · "));
         }
         let mut words: Column<'a, Msg> = column![
-            caps(&kinds.join("   ·   "), style::TEXT().scale_alpha(0.65)),
+            caps(&kinds.join("   ·   "), style::soft(0.65)),
             gap(8.0),
             title_text(item, env, 50.0),
         ]
@@ -386,7 +388,7 @@ impl Library {
                 .push(
                     text(item.overview.clone())
                         .size(16)
-                        .color(style::TEXT().scale_alpha(0.75)),
+                        .color(style::soft(0.75)),
                 )
                 .push(gap(14.0));
         }
@@ -684,9 +686,7 @@ impl Library {
             gap(6.0),
             text(name.to_owned()).font(BLACK).size(50),
             gap(8.0),
-            text(meta.join("   ·   "))
-                .size(15)
-                .color(style::TEXT().scale_alpha(0.85)),
+            text(meta.join("   ·   ")).size(15).color(style::soft(0.85)),
         ];
         // their best-known part: the highest-scored title they acted in
         let known = person.movies.iter().chain(&person.shows).max_by(|a, b| {
@@ -716,7 +716,7 @@ impl Library {
             container(link(
                 "Back",
                 13.0,
-                style::TEXT().scale_alpha(0.8),
+                style::soft(0.8),
                 Some((Icon::ChevronLeft, false)),
                 Msg::Back,
             ))
@@ -1088,11 +1088,7 @@ fn episode_row<'a>(season: u32, e: &Episode, env: Env<'a>, w: f32) -> Element<'a
     ]
     .spacing(4);
     if !e.overview.is_empty() {
-        words = words.push(
-            text(e.overview.clone())
-                .size(13)
-                .color(style::TEXT().scale_alpha(0.8)),
-        );
+        words = words.push(text(e.overview.clone()).size(13).color(style::soft(0.8)));
     }
     container(
         row![

@@ -14,7 +14,9 @@
 <body>
   <!-- AVPlay draws the video on a plane behind the page; see js/video.js -->
   <object id="avplayer" type="application/avplayer"></object>
-  <div id="app"></div>
+  <!-- what shows until the app has loaded; its first screen takes the place -->
+  <div id="app"><div class="layer" style="position:absolute;left:0;top:0;right:0;bottom:0;background:#121317;color:#ececee;font-family:sans-serif;text-align:center;box-sizing:border-box;padding-top:42vh">
+    <div style="font-size:4.2vw;font-weight:900">Valo</div><div style="font-size:1.9vw;color:#8b8d94;margin-top:1vh">Starting…</div></div></div>
   <script>
     // jsDelivr caches each file of the latest release on its own, for up to
     // 12 hours, so right after a release this page could meet the old

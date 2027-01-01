@@ -1,13 +1,10 @@
 //! The dialogs over the window: Settings, "Update available",
-//! "What's new", the update notice in the corner, and the wordmark shown
-//! while the library loads after signing in.
-use std::time::{Duration, Instant};
-
+//! "What's new", and the update notice in the corner.
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke};
 use iced::widget::{
-    button, checkbox, column, container, image, mouse_area, pick_list, row, scrollable, space,
-    stack, text, Column,
+    button, checkbox, column, container, mouse_area, pick_list, row, scrollable, space, stack,
+    text, Column,
 };
 use iced::{
     mouse, Background, Border, Color, Element, Length, Padding, Point, Rectangle, Renderer, Size,
@@ -15,6 +12,7 @@ use iced::{
 };
 
 use super::icon::{self, Icon};
+use super::motion;
 use super::spaced::mono;
 use super::style::{self, c, BOLD};
 use super::widgets::{self, Kind};
@@ -45,6 +43,7 @@ pub enum Msg {
     Autoplay(bool),
     Fullscreen(bool),
     HardwareDecoding(bool),
+    Potato(bool),
     Discord(bool),
     Skip(Choice<u32>),
     RefreshEvery(Choice<u32>),
@@ -104,6 +103,7 @@ pub fn apply(cfg: &mut Config, msg: &Msg) -> bool {
         Msg::Autoplay(v) => cfg.autoplay_next = v,
         Msg::Fullscreen(v) => cfg.fullscreen_on_play = v,
         Msg::HardwareDecoding(v) => cfg.hardware_decoding = v,
+        Msg::Potato(v) => cfg.potato = v,
         Msg::Discord(v) => cfg.discord_presence = v,
         Msg::Skip(Choice(v, _)) => cfg.skip_seconds = v,
         Msg::RefreshEvery(Choice(v, _)) => cfg.refresh_minutes = v,
@@ -131,11 +131,10 @@ pub fn resolved(m: Mode, system_light: bool) -> Mode {
 
 // ------------------------------------------------------------- the frame
 
-/// A dialog over `page`: the page darkened, the dialog in the middle,
-/// `width` wide at most, scrolling when it's taller than the window
-///. A click outside sends `close`.
+/// A dialog to stack on the page: the page darkened, the dialog in the middle,
+/// `width` wide at most, scrolling when it's taller than the window.
+/// A click outside sends `close`.
 pub fn modal<'a, M: Clone + 'a>(
-    page: Element<'a, M>,
     content: Element<'a, M>,
     width: f32,
     window: Size,
@@ -168,7 +167,6 @@ pub fn modal<'a, M: Clone + 'a>(
             ..container::Style::default()
         });
     stack![
-        page,
         mouse_area(
             container(space())
                 .width(Length::Fill)
@@ -179,7 +177,7 @@ pub fn modal<'a, M: Clone + 'a>(
                 })
         )
         .on_press(close),
-        container(mouse_area(panel)).center(Length::Fill),
+        container(motion::enter(String::new(), None, mouse_area(panel))).center(Length::Fill),
     ]
     .into()
 }
@@ -524,7 +522,10 @@ pub fn settings<'a>(cfg: &Config, conn: Option<&Conn>, system_light: bool) -> El
                 )
             })
             .collect(),
-        ));
+        ))
+        .push(space().height(14))
+        .push(check(cfg.potato, "Potato mode", Msg::Potato))
+        .push(note("Nothing moves or fades, for computers that struggle."));
 
     if crate::integrate::appimage().is_some() {
         col = col.push(section("Desktop")).push(check(
@@ -573,7 +574,6 @@ fn swatch<'a>(pic: Pic, pal: Palette, name: &str, selected: bool, msg: Msg) -> E
         .width(108),
     )
     .padding(0)
-    .height(94)
     .style(|_, _| button::Style::default())
     .on_press(msg)
     .into()
@@ -934,88 +934,4 @@ pub fn toast<'a>(t: &ToastView, secs: f32) -> Element<'a, Msg> {
     .align_x(Horizontal::Right)
     .align_y(Vertical::Bottom)
     .into()
-}
-
-// -------------------------------------------------------------- splash
-
-/// On the way to the library it stays at least this long, so it doesn't just flash.
-const HOLD: Duration = Duration::from_millis(1200);
-/// Seconds.
-const FADE_IN: f32 = 0.45;
-const FADE_OUT: f32 = 0.35;
-
-/// The wordmark over the window after signing in, while the library loads
-///.
-pub struct Splash {
-    start: Instant,
-    /// When it started fading out.
-    leaving: Option<Instant>,
-    logo: image::Handle,
-    logo_size: (f32, f32),
-}
-
-impl Splash {
-    pub fn new() -> Self {
-        let png = include_bytes!("../../assets/valo-text-white.png");
-        let mut img = ::image::load_from_memory(png)
-            .expect("bundled wordmark is a valid PNG")
-            .into_rgba8();
-        if theme::pal().light {
-            // dark on the light page
-            let t = theme::TEXT();
-            for p in img.pixels_mut() {
-                p.0 = [t.r(), t.g(), t.b(), p.0[3]];
-            }
-        }
-        let (w, h) = img.dimensions();
-        Self {
-            start: Instant::now(),
-            leaving: None,
-            logo: image::Handle::from_rgba(w, h, img.into_raw()),
-            logo_size: (w as f32, h as f32),
-        }
-    }
-
-    /// `ready`: the page underneath has loaded; `hold`: it's the library,
-    /// so stay up for HOLD first (an error shows straight away). False once
-    /// it has faded out.
-    pub fn tick(&mut self, ready: bool, hold: bool) -> bool {
-        let now = Instant::now();
-        if self.leaving.is_none() && ready && (!hold || now >= self.start + HOLD) {
-            self.leaving = Some(now);
-        }
-        self.cover() > 0.0
-    }
-
-    fn cover(&self) -> f32 {
-        match self.leaving {
-            Some(t) => 1.0 - t.elapsed().as_secs_f32() / FADE_OUT,
-            None => 1.0,
-        }
-    }
-
-    /// Over the whole window, `size` big; it swallows clicks meant for the page.
-    pub fn view<'a, M: Clone + 'a>(&self, size: Size, swallow: M) -> Element<'a, M> {
-        let cover = self.cover().clamp(0.0, 1.0);
-        let t = (self.start.elapsed().as_secs_f32() / FADE_IN).min(1.0);
-        let ease = 1.0 - (1.0 - t).powi(3);
-        let w = (size.width * 0.32).clamp(180.0, 360.0) * (0.94 + 0.06 * ease);
-        let h = w * self.logo_size.1 / self.logo_size.0;
-        let bg = style::BG().scale_alpha(cover);
-        mouse_area(
-            container(
-                image(self.logo.clone())
-                    .width(w)
-                    .height(h)
-                    .opacity(cover * ease),
-            )
-            .center(Length::Fill)
-            .style(move |_| container::Style {
-                background: Some(Background::Color(bg)),
-                ..container::Style::default()
-            }),
-        )
-        .on_press(swallow)
-        .into()
-    }
 }

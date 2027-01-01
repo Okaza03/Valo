@@ -51,12 +51,12 @@ fun PasswordPrompt(model: AppModel) {
     }) {
         Column(Modifier.padding(horizontal = 32.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (editing == null) {
-                MonoText("Done", 12.sp, OK)
+                MonoText("Done", 13.sp, OK)
                 Text("Password changed", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = TEXT)
                 Text("Use it the next time you sign in. Your other devices were signed out.", fontSize = 15.sp, color = MUTED)
                 return@Column
             }
-            MonoText("Your account", 12.sp, TEAL)
+            MonoText("Your account", 13.sp, TEAL)
             Text("Change your password", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = TEXT)
             Text(
                 "An admin of ${model.client?.name ?: "your server"} asked you to pick a new password. " +

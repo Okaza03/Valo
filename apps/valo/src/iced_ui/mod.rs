@@ -8,16 +8,19 @@
 mod check;
 mod chrome;
 mod dialogs;
+mod ease;
 mod grow;
 mod icon;
 mod images;
 mod library;
 mod login;
 mod loose;
+mod motion;
 mod profiles;
 mod seekbar;
 mod setup;
 mod spaced;
+mod splash;
 mod style;
 mod video;
 mod watch;
@@ -60,6 +63,8 @@ pub enum Out {
     Focus(&'static str),
     /// Put this scrollable back at the top.
     Top(&'static str),
+    /// Put these scrollables where they were (x, y).
+    ScrollTo(Vec<(String, f32, f32)>),
     /// Scroll this scrollable sideways by this much.
     ScrollBy(String, f32),
 }
@@ -179,6 +184,8 @@ struct App {
     pending_check: Option<Check>,
     window: Option<window::Id>,
     size: Size,
+    /// Screen pixels per point, before `ui_scale`.
+    dpi: f32,
     fullscreen: bool,
     maximized: bool,
     /// Mac: when to ask whether the window is maximized, once resizing has
@@ -199,7 +206,7 @@ struct App {
     /// Settings is open.
     settings: bool,
     /// The wordmark over the window after signing in.
-    splash: Option<dialogs::Splash>,
+    splash: Option<splash::Splash>,
     /// The desktop is set to light (for the System theme).
     system_light: bool,
 }
@@ -255,6 +262,7 @@ pub enum Message {
     MouseNav(bool),
     Window(window::Event),
     Maximized(bool),
+    Dpi(f32),
     /// Mac: time to ask whether the window is maximized (see `max_check_at`).
     MaxCheck,
     OpenFiles,
@@ -296,6 +304,7 @@ impl App {
             watch,
             window: None,
             size: Size::new(1280.0, 780.0),
+            dpi: 1.0,
             fullscreen: false,
             placed: (None, None),
             presence: presence::Presence::new(),
@@ -673,6 +682,10 @@ impl App {
                 }
                 _ => Task::none(),
             },
+            Message::Dpi(d) => {
+                self.dpi = d;
+                Task::none()
+            }
             Message::Maximized(m) => {
                 // the size and place from before maximizing stay remembered
                 if m && !self.maximized {
@@ -717,6 +730,11 @@ impl App {
             Out::Copy(t) => iced::clipboard::write(t),
             Out::Focus(id) => operation::focus(id),
             Out::Top(id) => operation::snap_to(id, operation::RelativeOffset::START),
+            Out::ScrollTo(places) => Task::batch(
+                places
+                    .into_iter()
+                    .map(|(id, x, y)| operation::scroll_to(id, operation::AbsoluteOffset { x, y })),
+            ),
             Out::ScrollBy(id, dx) => {
                 operation::scroll_by(id, operation::AbsoluteOffset { x: dx, y: 0.0 })
             }
@@ -817,7 +835,7 @@ impl App {
     ) {
         self.images.set_client(Some(client.clone()));
         self.stage = Stage::Library(Box::new(Library::new(client, user, profile)));
-        self.splash = Some(dialogs::Splash::new());
+        self.splash = Some(splash::Splash::new());
     }
 
     /// "Who's watching?" for a signed-in `client`; straight to the library
@@ -832,6 +850,7 @@ impl App {
 
     /// Show the style and theme from the settings (System: as the desktop is).
     fn apply_look(&self) {
+        ease::set_still(self.cfg.potato);
         crate::ui::theme::set(
             self.cfg.style,
             dialogs::resolved(self.cfg.theme, self.system_light),
@@ -1083,7 +1102,10 @@ impl App {
 
     fn check_maximized(&self) -> Task<Message> {
         self.window.map_or_else(Task::none, |id| {
-            window::is_maximized(id).map(Message::Maximized)
+            Task::batch([
+                window::is_maximized(id).map(Message::Maximized),
+                window::scale_factor(id).map(Message::Dpi),
+            ])
         })
     }
 
@@ -1091,6 +1113,7 @@ impl App {
         let Some(w) = self.watch.as_mut() else {
             return Task::none();
         };
+        w.fit_video(self.size.width * self.cfg.ui_scale * self.dpi);
         let mut env = watch::Env {
             audio: &self.audio,
             cfg: &mut self.cfg,
@@ -1151,7 +1174,7 @@ impl App {
         let framed = !self.maximized && !self.fullscreen;
         if self.watch.is_none() {
             let page = self.with_dialogs(self.screen());
-            return chrome::frame(page, self.size, framed);
+            return motion::glide(chrome::frame(page, self.size, framed)).into();
         }
         let content: Element<Message> = match &self.watch {
             Some(w) => w
@@ -1165,12 +1188,14 @@ impl App {
                 .map(Message::Watch),
             None => self.screen(),
         };
-        chrome::frame(content, self.size, framed)
+        motion::glide(chrome::frame(content, self.size, framed)).into()
     }
 
     /// `page` with the open dialog, the update notice and the splash over it.
     fn with_dialogs<'a>(&'a self, page: Element<'a, Message>) -> Element<'a, Message> {
-        let mut page = page;
+        // always a stack: in and out of one, the page would start over (its
+        // scrolling, its slide in)
+        let mut all = iced::widget::stack![page];
         if let Some(m) = self.modal() {
             let conn = self.conn();
             let (content, width) = match m {
@@ -1185,13 +1210,12 @@ impl App {
                 Modal::WhatsNew => (dialogs::whats_new(&self.cfg.seen_version), 460.0),
                 Modal::MacExperimental => (dialogs::mac_experimental(), 460.0),
             };
-            page = dialogs::modal(
-                page,
+            all = all.push(dialogs::modal(
                 content.map(Message::Dialog),
                 width,
                 self.size,
                 Message::Dialog(dialogs::Msg::Close),
-            );
+            ));
         }
         if let (None, Stage::Library(l)) = (self.modal(), &self.stage) {
             let env = library::Env {
@@ -1200,23 +1224,21 @@ impl App {
                 cfg: &self.cfg,
             };
             if let Some((content, width, close)) = l.popup(env) {
-                page = dialogs::modal(
-                    page,
+                all = all.push(dialogs::modal(
                     content.map(Message::Library),
                     width,
                     self.size,
                     Message::Library(close),
-                );
+                ));
             }
         }
         if let Some(t) = self.updates.toast() {
-            page = iced::widget::stack![page, dialogs::toast(&t, spin_secs()).map(Message::Dialog)]
-                .into();
+            all = all.push(dialogs::toast(&t, spin_secs()).map(Message::Dialog));
         }
         if let Some(sp) = &self.splash {
-            page = iced::widget::stack![page, sp.view(self.size, Message::Swallow)].into();
+            all = all.push(sp.view(self.size, Message::Swallow));
         }
-        page
+        all.into()
     }
 
     /// The title bar, the current screen, and the status line.
@@ -1230,13 +1252,13 @@ impl App {
         let settings = chrome::bar_button(Icon::Settings, "Settings", Message::OpenSettings);
         let (left, right): (Element<Message>, Element<Message>) = match &self.stage {
             Stage::Library(l) => (
-                l.bar_left().map(Message::Library),
+                l.bar_left(self.size.width).map(Message::Library),
                 row![
                     space().width(10),
-                    l.search_field().map(Message::Library),
+                    l.search_field(self.size.width).map(Message::Library),
                     space().width(10),
                     settings,
-                    l.profile_button().map(Message::Library),
+                    l.profile_button(self.size.width).map(Message::Library),
                 ]
                 .align_y(iced::alignment::Vertical::Center)
                 .into(),
@@ -1248,7 +1270,7 @@ impl App {
                     .into(),
             ),
         };
-        let bar = chrome::title_bar(&name, self.maximized, left, right);
+        let bar = chrome::title_bar(&name, self.maximized, self.size.width, left, right);
         let body: Element<Message> = match &self.stage {
             Stage::Setup(s) => s.view().map(Message::Setup),
             Stage::Check(c) => c.view().map(Message::Check),
@@ -1292,19 +1314,17 @@ impl App {
                 None,
             ),
         };
-        let page: Element<Message> = column![
+        let page = column![
             bar,
             body,
-            chrome::status_bar(left, right, refresh, self.update_button())
-        ]
-        .into();
-        match &self.stage {
-            Stage::Library(l) => match l.menu_overlay() {
-                Some(menu) => iced::widget::stack![page, menu.map(Message::Library)].into(),
-                None => page,
-            },
-            _ => page,
-        }
+            chrome::status_bar(left, right, self.size.width, refresh, self.update_button())
+        ];
+        let menu = match &self.stage {
+            Stage::Library(l) => l.menu_overlay(self.size.width),
+            _ => None,
+        };
+        // always a stack, as in `with_dialogs`
+        iced::widget::stack![page, menu.map(|m| m.map(Message::Library))].into()
     }
 }
 
