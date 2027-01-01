@@ -29,10 +29,20 @@ export function picture(img, src, width, type) {
   const have = small.get(job.key);
   if (have) img.src = have;
   else {
+    img.valoArt = job;
     waiting.push(job);
     soon();
   }
   return img;
+}
+
+/** `root` is back on the page: what it still waited for when it went is loaded after all. */
+export function resume(root) {
+  root.querySelectorAll("img").forEach(img => {
+    const job = img.valoArt;
+    if (job && !img.src && waiting.indexOf(job) < 0 && active.indexOf(job) < 0) waiting.push(job);
+  });
+  if (waiting.length) soon();
 }
 
 /** The remote moved: loading waits for it to rest. */

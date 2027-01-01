@@ -375,7 +375,8 @@ input.field { outline: none; }
 .potato .backdrop { display: none; }
 .potato .btn, .potato .tab, .potato .avatar, .potato .track, .potato .tile .sq,
 .potato .player .top, .potato .player .bottom { transition: none; }
-.potato .btn:focus, .potato .tab:focus { transform: none; box-shadow: none; }
+/* a ring, or it would look just like a selected (white) one; inside, where nothing cuts it off */
+.potato .btn:focus, .potato .tab:focus { transform: none; box-shadow: inset 0 0 0 3rem var(--accent); }
 .potato .card:focus .art, .potato .tile:focus .sq { transform: none; }
 .potato .avatar:focus { transform: none; box-shadow: 0 0 0 2rem #fff; }
 .potato .seek .track:focus .knob { box-shadow: none; }
