@@ -1,5 +1,11 @@
 # valo
 
+## 0.17.1
+
+### Patch Changes
+
+- 5c34f65: Android TV and phones: the Valo logo is animated after you choose a profile. The letters fly in, and you go through the A into the home page.
+
 ## 0.17.0
 
 ### Minor Changes
