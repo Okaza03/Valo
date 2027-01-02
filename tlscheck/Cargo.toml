@@ -1,0 +1,16 @@
+# Test only: real TLS connections with the versions of pull request 140.
+[package]
+name = "tlscheck"
+version = "0.0.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+ureq = { version = "=3.6.1", features = ["json"] }
+rustls = { version = "=0.23.49", default-features = false }
+aws-lc-rs = "=1.20.0"
+aws-lc-sys = "=0.48.0"
+serde = "1"
+serde_json = "1"
+rustls-webpki = "=0.103.16"

@@ -1,0 +1,22 @@
+# Test only, on this branch: never merge.
+name: tlscheck
+on:
+  push:
+    branches: [claude/project-thread-g8dws2]
+permissions:
+  contents: read
+jobs:
+  tls:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, windows-11-arm, macos-15, macos-15-intel, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable --no-self-update
+      - run: cargo run --release --manifest-path tlscheck/Cargo.toml
+      - if: startsWith(matrix.runner, 'macos')
+        run: otool -l tlscheck/target/release/tlscheck | grep -A4 LC_BUILD_VERSION; otool -L tlscheck/target/release/tlscheck
